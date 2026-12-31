@@ -20,7 +20,8 @@ import {
 
 export function* jsonl(dataset: Dataset, pair: Pair, reviews: Reviews) {
   for (const row of dataset.rows) {
-    const version = selected(row, pair, reviews.get(row.id)?.decision || '')
+    const review = reviews.get(row.id)
+    const version = review?.resolved ?? selected(row, pair, review?.decision || '')
     yield (
       JSON.stringify({
         id: row.id,
@@ -90,7 +91,8 @@ export function* markdown(data: Dataset, cases: Case[], pair: Pair, reviews: Rev
         snippet,
         list('a'),
         list('b'),
-        decisionText[review.decision],
+        decisionText[review.decision] +
+          (review.resolved ? '<br>Resolved Gold · ' + review.resolved.entities.length + ' 个实体' : ''),
         esc(review.note) || '—',
       ]
       if (!groups.has(k)) groups.set(k, [])

@@ -21,6 +21,7 @@ export interface Entity {
   end: number
   mention: string
   label: string
+  mention_id?: string
   kb_id?: string
   kb_name?: string
   confidence?: number
@@ -33,6 +34,8 @@ export interface Sample {
   id: string
   text: string
   versions: (Version | null)[]
+  candidates?: string[]
+  scope?: string
 }
 export interface Dataset {
   name: string
@@ -46,10 +49,13 @@ export interface Diff {
   a?: Entity
   b?: Entity
 }
-export type Decision = 'A' | 'B' | 'X' | ''
+export type Decision = 'A' | 'B' | 'X' | 'R' | ''
 export interface Review {
   decision: Decision
   note: string
+  resolved?: Version
+  originalDecision?: Decision
+  risk?: import('./audit').Risk
 }
 export type Reviews = Map<string, Review>
 export type Cell = [string, string]
@@ -60,11 +66,12 @@ export interface Filter {
   confidence: number | null
   query: string
   cell?: Cell
+  byRisk?: boolean
 }
 export const initialFilter: Filter = { tab: 'all', kind: '', label: '', confidence: null, query: '' }
 export const percent = (v: number) => (v * 100).toFixed(1) + '%'
 export const blank = (): Review => ({ decision: '', note: '' })
-export const decisionText = { A: '采纳左侧', B: '采纳右侧', X: '存疑', '': '未审核' }
+export const decisionText = { A: '采纳左侧', B: '采纳右侧', X: '存疑', R: '已精修', '': '未审核' }
 export const scores = ['Strict Span', 'Relaxed Overlap', 'Entity Linking'] as const
 export const definitions = ['边界和类型均相同', '类型相同且至少重叠一个字符', '边界、类型和非空 KB ID 均相同']
 export interface Score {

@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ChartColumn, Download, Keyboard, PanelsTopLeft, ShieldCheck, Upload } from 'lucide-react'
+import { ChartColumn, Download, ScanSearch, Keyboard, PanelsTopLeft, ShieldCheck, Upload } from 'lucide-react'
+import { defaults, idle } from './core/audit'
+import { AuditDialog } from './ui/Audit'
 import { rpc } from './client'
-import { initialFilter, type Filter, type Decision, type Review, type Pair } from './core/types'
+import { initialFilter, type Filter, type Decision, type Review, type Pair, type Version } from './core/types'
 import type { Info, View } from './rpc'
+import { resolve } from './core/resolve'
 import { Logo } from './ui/common'
 import { ImportDialog, ExportDialog, Help } from './ui/Dialogs'
 import { Metrics } from './ui/Metrics'
@@ -11,8 +14,10 @@ import { Queue } from './ui/Queue'
 import { Studio } from './ui/Studio'
 import './style.css'
 
-type Modal = 'import' | 'export' | 'help' | ''
+type Modal = 'ai' | 'import' | 'export' | 'help' | ''
 function App() {
+  const [config, setConfig] = useState(defaults)
+  const [progress, setProgress] = useState(idle)
   const [info, setInfo] = useState<Info>()
   const [view, setView] = useState<View>()
   const [filter, setFilter] = useState<Filter>(initialFilter)
@@ -22,6 +27,7 @@ function App() {
   const [drag, setDrag] = useState(false)
   const [metrics, setMetrics] = useState(location.hash === '#/metrics')
   const [error, setError] = useState('')
+  const [editing, setEditing] = useState(false)
   const [saving, setSaving] = useState(false)
   const [note, setNote] = useState('')
   const noteRef = useRef<HTMLTextAreaElement>(null)
@@ -33,6 +39,38 @@ function App() {
   function enqueue(task: () => Promise<void>) {
     serial.current = serial.current.then(task).catch((e) => setError(e.message))
   }
+  useEffect(() => {
+    if (!progress.running) return
+    let alive = true,
+      waiting = false,
+      count = progress.completed
+    const timer = window.setInterval(async () => {
+      if (waiting) return
+      waiting = true
+      try {
+        const result = await rpc('auditStatus', undefined)
+        if (!alive) return
+        setProgress(result)
+        if (!result.running || result.completed !== count) {
+          count = result.completed
+          enqueue(() => show({ pin: editing ? latest.current?.current?.row.id : undefined }))
+        }
+      } catch (e) {
+        setError((e as Error).message)
+        setProgress(idle)
+      } finally {
+        waiting = false
+      }
+    }, 350)
+    return () => {
+      alive = false
+      window.clearInterval(timer)
+    }
+  }, [progress.running, editing])
+  async function stop() {
+    setProgress(await rpc('cancelAudit', undefined))
+    enqueue(() => show({}))
+  }
   function close() {
     setModal('')
     setDrop(undefined)
@@ -42,7 +80,10 @@ function App() {
     location.hash = '/review'
     setMetrics(false)
   }
-  async function show(args: { index?: number; id?: string; step?: number }, f = filterRef.current) {
+  async function show(
+    args: { index?: number; id?: string; step?: number; pin?: string },
+    f = filterRef.current,
+  ) {
     const result = await rpc('query', { filter: f, ...args })
     const pending = drafts.current.get(result.current?.row.id ?? '')
     if (pending !== undefined) result.review = { ...result.review, note: pending }
@@ -51,6 +92,8 @@ function App() {
     setNote(result.review.note)
   }
   function finish(i: Info, keep = false) {
+    setEditing(false)
+    setProgress(idle)
     close()
     if (!keep) review()
     const at = keep ? latest.current?.current?.row.id : i.position
@@ -101,11 +144,29 @@ function App() {
         if (saveNo.current === n) setSaving(false)
       })
   }
+  function toggleEdit() {
+    if (!latest.current?.current) return
+    if (editing) enqueue(() => show({}))
+    setEditing(!editing)
+  }
+  function saveGold(version?: Version) {
+    const id = latest.current?.current?.row.id
+    enqueue(async () => {
+      const v = latest.current
+      if (!v || !id || id !== v.current?.row.id) return
+      await persist(id, resolve(v.review, version))
+      await show({ id, pin: id })
+    })
+  }
   function decide(decision: Decision) {
     enqueue(async () => {
       const v = latest.current
       if (!v?.current || (decision === 'B' && info?.names.length === 1)) return
-      await persist(v.current.row.id, { decision, note: v.review.note })
+      if ((editing || v.review.resolved) && (decision === 'A' || decision === 'B')) return
+      await persist(v.current.row.id, {
+        ...v.review,
+        decision: !decision && v.review.resolved ? 'R' : decision,
+      })
       await show({ index: v.index })
     })
   }
@@ -134,6 +195,14 @@ function App() {
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (e.key === 'Escape') {
+        if (
+          editing &&
+          !modal &&
+          !drawer &&
+          !metrics &&
+          !(e.target as Element)?.closest?.('input,select,textarea')
+        )
+          toggleEdit()
         setDrawer(false)
         setDrag(false)
         return
@@ -154,8 +223,12 @@ function App() {
         setModal('help')
         return
       }
-      if (metrics || !['j', 'k', 'a', 'b', 'x', 'n'].includes(k)) return
+      if (metrics || !['j', 'k', 'a', 'b', 'x', 'n', 'e'].includes(k)) return
       e.preventDefault()
+      if (k === 'e') {
+        if (!e.repeat) toggleEdit()
+        return
+      }
       if (k === 'n') {
         noteRef.current?.focus()
         return
@@ -209,10 +282,24 @@ function App() {
           </a>
         </nav>
         <div className="top-actions ml-auto flex items-center">
-          <span className="privacy" title="文件仅在当前浏览器内处理，数据不会上传">
+          <span
+            className="privacy"
+            title={config.enabled ? '模型请求仅在手动预审时发送' : 'AI 关闭，数据仅在当前浏览器内处理'}
+          >
             <ShieldCheck size={16} />
-            本地运行
+            {config.enabled ? 'AI 已启用' : '本地运行'}
           </span>
+          <button
+            className={'btn audit-open ' + (progress.running || config.enabled ? 'lit' : '')}
+            aria-label="AI 预审"
+            title={progress.message || 'AI 预审设置'}
+            onClick={() => setModal('ai')}
+          >
+            <ScanSearch size={16} />
+            <span>
+              {progress.running ? progress.completed + progress.failed + ' / ' + progress.total : 'AI 预审'}
+            </span>
+          </button>
           <button
             className="icon help"
             title="键盘快捷键 (?)"
@@ -250,6 +337,14 @@ function App() {
             view={view}
             go={go}
             decide={decide}
+            editing={editing}
+            toggleEdit={toggleEdit}
+            saveGold={saveGold}
+            jump={(id) => {
+              setFilter(initialFilter)
+              filterRef.current = initialFilter
+              enqueue(() => show({ id }, initialFilter))
+            }}
             swap={swap}
             noteRef={noteRef}
             note={note}
@@ -268,6 +363,27 @@ function App() {
       )}
       {modal === 'import' && <ImportDialog info={info} finish={finish} close={close} drop={drop} />}
       {modal === 'export' && <ExportDialog close={close} info={info} />}
+      {modal === 'ai' && (
+        <AuditDialog
+          config={config}
+          update={setConfig}
+          close={close}
+          progress={progress}
+          size={view.size}
+          canSort={!!view.riskCount}
+          sort={() => {
+            close()
+            change({ ...filter, byRisk: true })
+          }}
+          start={async () => {
+            await serial.current
+            const status = await rpc('audit', { config, filter: filterRef.current })
+            setProgress(status)
+            if (!status.running) enqueue(() => show({}))
+          }}
+          stop={() => void stop()}
+        />
+      )}
       {modal === 'help' && <Help close={close} />}
       {error && (
         <button role="alert" className="error-banner" onClick={() => setError('')}>

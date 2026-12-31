@@ -12,7 +12,7 @@ export default defineConfig(({ mode, command }) => ({
       name: 'local-content-policy',
       transformIndexHtml(html: string) {
         const policy =
-          "default-src 'none'; script-src 'self' 'unsafe-inline' blob:; worker-src blob: 'self'; style-src 'self' 'unsafe-inline'; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'"
+          "default-src 'none'; script-src 'self' 'unsafe-inline' blob:; worker-src blob: 'self'; style-src 'self' 'unsafe-inline'; img-src data: blob:; connect-src http://127.0.0.1:* http://localhost:* https:; base-uri 'none'; form-action 'none'"
         return html.replace(
           '<head>',
           '<head><meta http-equiv="Content-Security-Policy" content="' + policy + '">',

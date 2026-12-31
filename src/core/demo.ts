@@ -283,8 +283,35 @@ export function demo(): Dataset {
         }
         e.confidence = op[0] === 'L' ? 0.42 : op[0] === 'S' ? 0.76 : 0.58
       }
-      const [head, tail] = entities
-      return { entities, relations: [{ head: head.kb_id, relation: '相关', tail: tail.kb_id }] }
+      const links: [number, string, number][] =
+        i === 0
+          ? [
+              [0, '分布有', 1],
+              [2, '改造', 1],
+              [3, '监测', 2],
+              [1, '蕴藏', 4],
+            ]
+          : i === 16
+            ? [
+                [0, '支撑', 1],
+                [3, '开采', 2],
+                [3, '形成', 1],
+              ]
+            : i === 8
+              ? [
+                  [0, '发育', 1],
+                  [1, '含有', 2],
+                  [2, '适用', 4],
+                ]
+              : [
+                  [0, '相关', 1],
+                  [1, '关联', 2],
+                ]
+      const relations = links.flatMap(([h, relation, t]) => {
+        if (!entities[h] || !entities[t]) return []
+        return [{ head: entities[h].kb_id, relation, tail: entities[t].kb_id }]
+      })
+      return { entities, relations }
     }
     return {
       id: 'PET-' + String(i + 1).padStart(3, '0'),

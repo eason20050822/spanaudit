@@ -101,7 +101,7 @@ export async function* jsonValues(chunks: AsyncIterable<string>) {
   }
   if (mode === 'object') {
     const obj = JSON.parse(buffer)
-    const rows = obj.data ?? obj.records ?? obj.samples ?? obj.items
+    const rows = obj.data ?? obj.records ?? obj.samples ?? obj.items ?? obj.groups
     if (Array.isArray(rows) && !obj.text) yield* rows
     else yield obj
   } else if (mode !== 'done') throw Error('JSON 数组不完整')

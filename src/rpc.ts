@@ -1,3 +1,5 @@
+import type { AuditConfig, Progress } from './core/audit'
+import type { Graph } from './core/relations'
 import type { Filter, Pair, Metrics, Case, Review } from './core/types'
 import type { Mapping, Preview } from './core/import'
 import type { summary } from './core/query'
@@ -24,6 +26,7 @@ export interface View {
   size: number
   reviewed: number
   flagged: number
+  riskCount: number
   persistent: boolean
 }
 export type Action = {
@@ -32,7 +35,11 @@ export type Action = {
   open: [{ files: File[]; maps: Mapping[] }, Info]
   switch: [Source, Info]
   pair: [Pair, Info]
-  query: [{ filter: Filter; id?: string; index?: number; step?: number }, View]
+  query: [{ filter: Filter; id?: string; index?: number; step?: number; pin?: string }, View]
+  audit: [{ config: AuditConfig; filter: Filter }, Progress]
+  auditStatus: [undefined, Progress]
+  cancelAudit: [undefined, Progress]
+  graph: [{ id: string; cross: boolean }, Graph]
   save: [{ id: string; review: Review }, boolean]
   export: ['md' | 'jsonl', Blob]
 }

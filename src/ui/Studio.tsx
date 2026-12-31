@@ -13,17 +13,58 @@ import {
   MessageSquareText,
   Network,
   RotateCcw,
+  PenLine,
+  X,
 } from 'lucide-react'
+import { RiskCard } from './Audit'
+import { GraphPanel } from './Graph'
+import type { Evidence } from '../core/relations'
+import { Editor } from './Editor'
 import { segment } from '../core/align'
 import { type Decision, type Entity, type Pair, type Version, type Diff, decisionText } from '../core/types'
 import type { Info, View } from '../rpc'
 import { color, ink, Label, Select, Tag, Tip } from './common'
 
-function Passage({ text, entities, hover }: { text: string; entities: Entity[]; hover?: Diff }) {
+function Passage({
+  text,
+  entities,
+  hover,
+  support,
+}: {
+  text: string
+  entities: Entity[]
+  hover?: Diff
+  support?: Evidence
+}) {
+  const body = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const el = body.current,
+      hit = el?.querySelector('.sentence-hit')
+    if (el)
+      el.scrollTop = hit
+        ? el.scrollTop +
+          hit.getBoundingClientRect().top -
+          el.getBoundingClientRect().top -
+          el.clientHeight * 0.4
+        : 0
+  }, [support, text])
   return (
-    <div className="passage">
+    <div className="passage" dir="auto" ref={body}>
       {segment(text, entities).map(({ start, end, text, active }) => {
-        if (!active.length) return text
+        let output: React.ReactNode = text
+        if (support?.located && support.start < end && support.end > start) {
+          const chars = Array.from(text),
+            a = Math.max(0, support.start - start),
+            b = Math.min(end, support.end) - start
+          output = (
+            <span key={'sup' + start}>
+              {chars.slice(0, a).join('')}
+              <span className="sentence-hit">{chars.slice(a, b).join('')}</span>
+              {chars.slice(b).join('')}
+            </span>
+          )
+        }
+        if (!active.length) return output
         const front = active[active.length - 1]
         const hot = active.some((e) => e === hover?.a || e === hover?.b)
         return (
@@ -44,7 +85,7 @@ function Passage({ text, entities, hover }: { text: string; entities: Entity[]; 
                     : undefined,
               }}
             >
-              {text}
+              {output}
               {active
                 .filter((e) => e.end === end)
                 .reverse()
@@ -70,6 +111,7 @@ function Card({
   text,
   swap,
   hover,
+  support,
 }: {
   i: number
   info: Info
@@ -77,6 +119,7 @@ function Card({
   text: string
   swap: (p: Pair) => void
   hover?: Diff
+  support?: Evidence
 }) {
   const { names, pair } = info
   function change(value: number) {
@@ -109,7 +152,7 @@ function Card({
           {version ? version.entities.length + ' 个实体' : '缺少记录'}
         </span>
       </div>
-      <Passage text={text} entities={version?.entities ?? []} hover={hover} />
+      <Passage text={text} entities={version?.entities ?? []} hover={hover} support={support} />
     </article>
   )
 }
@@ -196,6 +239,10 @@ export function Studio({
   showList,
   reset,
   saving,
+  editing,
+  toggleEdit,
+  saveGold,
+  jump,
 }: {
   info: Info
   view: View
@@ -207,9 +254,14 @@ export function Studio({
   edit: (s: string) => void
   showList: () => void
   reset: () => void
+  jump: (id: string) => void
+  editing: boolean
+  toggleEdit: () => void
+  saveGold: (v?: Version) => void
   saving: boolean
 }) {
   const [only, setOnly] = useState(false)
+  const [support, highlight] = useState<Evidence>()
   const [relations, setRelations] = useState(false)
   const [hover, setHover] = useState<Diff>()
   const scroller = useRef<HTMLElement>(null)
@@ -240,6 +292,7 @@ export function Studio({
     : diff.filter((d) => !only || d.kind !== 'EXACT')
   const decision = review.decision
   const shown = single ? [0] : pair
+  const goldRank = row.candidates?.indexOf(row.versions[0]?.entities[0]?.kb_id ?? '') ?? -1
   const relationCount = shown.reduce((n, i) => n + (row.versions[i]?.relations.length ?? 0), 0)
   return (
     <div className="studio">
@@ -256,7 +309,17 @@ export function Studio({
               <Circle size={7} fill="currentColor" />
               {decisionText[decision]}
             </span>
-            <div className="pager ml-auto flex items-center">
+            <button
+              className={'btn toggle-edit ml-auto ' + (editing ? 'lit' : '')}
+              aria-label={editing ? '完成精修' : '编辑修正'}
+              aria-pressed={editing}
+              onClick={toggleEdit}
+            >
+              {editing ? <X size={15} /> : <PenLine size={15} />}
+              <span>{editing ? '完成精修' : '编辑修正'}</span>
+              <kbd>E</kbd>
+            </button>
+            <div className="pager flex items-center">
               <span className="mono">
                 <b>{index + 1}</b> / {size}
               </span>
@@ -282,19 +345,51 @@ export function Studio({
               </button>
             </div>
           </div>
-          <div className={'versions grid gap-4 ' + (single ? '' : 'dual')}>
-            {shown.map((v, i) => (
-              <Card
-                key={i}
-                i={i}
-                info={info}
-                version={row.versions[v]}
-                text={row.text}
-                swap={swap}
-                hover={hover}
-              />
-            ))}
-          </div>
+          {row.candidates && !editing && (
+            <div className="rank-line">
+              <span>候选 {row.candidates.length}</span>
+              <span>{goldRank < 0 ? '候选未命中 Gold' : 'Gold 排名 #' + (goldRank + 1)}</span>
+              <button onClick={toggleEdit}>编辑候选链接</button>
+            </div>
+          )}
+          {review.risk && <RiskCard risk={review.risk} />}
+          {editing ? (
+            <Editor
+              key={row.id}
+              row={row}
+              pair={pair}
+              review={review}
+              labels={info.metrics.labels}
+              save={saveGold}
+            />
+          ) : (
+            <>
+              <div className={'versions grid gap-4 ' + (single ? '' : 'dual')}>
+                {shown.map((v, i) => (
+                  <Card
+                    key={i}
+                    i={i}
+                    info={info}
+                    version={row.versions[v]}
+                    text={row.text}
+                    swap={swap}
+                    hover={hover}
+                    support={support?.rowId === row.id ? support : undefined}
+                  />
+                ))}
+              </div>
+              {review.resolved && (
+                <div className="resolved-preview panel">
+                  <button className="edit-head" onClick={toggleEdit}>
+                    <PenLine size={16} />
+                    <b>Resolved Gold</b>
+                    <span className="muted">{review.resolved.entities.length} 个实体 · 导出优先</span>
+                  </button>
+                  <Passage text={row.text} entities={review.resolved.entities} />
+                </div>
+              )}
+            </>
+          )}
           <section className="panel alignment">
             <div className="tablebar">
               <button className={!relations ? 'selected' : ''} onClick={() => setRelations(false)}>
@@ -315,22 +410,7 @@ export function Studio({
               )}
             </div>
             {relations ? (
-              <div className={'relations grid gap-4 ' + (single ? '' : 'dual')}>
-                {shown.map((v, i) => (
-                  <div key={v}>
-                    <b>
-                      {i ? 'B' : 'A'} · {names[v]}
-                    </b>
-                    {row.versions[v]?.relations.length ? (
-                      row.versions[v]!.relations.map((r, j) => (
-                        <pre key={j}>{JSON.stringify(r, null, 2)}</pre>
-                      ))
-                    ) : (
-                      <p>暂无关系</p>
-                    )}
-                  </div>
-                ))}
-              </div>
+              <GraphPanel row={row} pair={pair} highlight={highlight} jump={jump} />
             ) : (
               <div className="table-scroll">
                 <table className="diff-table">
@@ -403,13 +483,25 @@ export function Studio({
       </main>
       <div className="actionbar">
         <div className="container-inner flex items-center gap-3">
-          <button className="btn primary" aria-pressed={decision === 'A'} onClick={() => decide('A')}>
+          <button
+            className="btn primary"
+            disabled={editing || !!review.resolved}
+            title={review.resolved ? '请先在编辑器还原原版' : editing ? '完成编辑后可选择版本' : undefined}
+            aria-pressed={decision === 'A'}
+            onClick={() => decide('A')}
+          >
             <Check size={17} />
             {single ? '确认通过' : '采纳左侧'}
             <kbd>A</kbd>
           </button>
           {!single && (
-            <button className="btn adopt-b" aria-pressed={decision === 'B'} onClick={() => decide('B')}>
+            <button
+              className="btn adopt-b"
+              disabled={editing || !!review.resolved}
+              title={review.resolved ? '请先在编辑器还原原版' : editing ? '完成编辑后可选择版本' : undefined}
+              aria-pressed={decision === 'B'}
+              onClick={() => decide('B')}
+            >
               <Check size={17} />
               采纳右侧<kbd>B</kbd>
             </button>
@@ -418,7 +510,9 @@ export function Studio({
             <CircleHelp size={17} />
             存疑<kbd>X</kbd>
           </button>
-          {decision ? (
+          {decision === 'R' ? (
+            <span className="flow-hint ml-auto accent">精修版优先导出</span>
+          ) : decision ? (
             <button
               className="icon ml-auto"
               onClick={() => decide('')}

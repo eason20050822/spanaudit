@@ -3,7 +3,8 @@ import { ArrowRight, Braces, Check, Database, FileText, FolderOpen, ShieldCheck,
 import type { Info, Source } from '../rpc'
 import { rpc } from '../client'
 import type { Key, Preview } from '../core/import'
-import { Dialog } from './common'
+import { Dialog, Select } from './common'
+import { presets, template, type Preset } from '../core/presets'
 type Close = () => void
 const fields: [Key, string][] = [
   ['id', '样本 ID'],
@@ -111,7 +112,7 @@ export function ImportDialog({
             </p>
             <div className="local-hint">
               <ShieldCheck size={16} />
-              数据只在本机浏览器处理和保存
+              在浏览器内导入和保存，AI 预审需单独启用
             </div>
             <button disabled={busy} className="project-link" onClick={() => load('demo')}>
               <Database size={17} />
@@ -138,13 +139,47 @@ export function ImportDialog({
                 </button>
               ))}
             </div>
+            <div className="preset-block">
+              <span>导入预设</span>
+              <Select
+                aria-label="导入预设"
+                value={item.map.preset}
+                onChange={(e) => {
+                  const map = template(e.target.value as Preset, item.base, item.keys)
+                  setItems(items.map((it, i) => (i === active ? { ...it, map } : it)))
+                }}
+              >
+                {Object.entries(presets).map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v}
+                  </option>
+                ))}
+              </Select>
+              <span className="preset-note">
+                {item.map.preset === 'zeshel'
+                  ? item.map.pred
+                    ? '使用显式预测'
+                    : '按检索排名取 Top-1'
+                  : item.keys.includes('documents')
+                    ? '按文档拆分，保留证据'
+                    : '自动匹配，可手动调整'}
+              </span>
+            </div>
             <div className="mapping grid gap-5">
               <div>
                 <h3>字段映射</h3>
                 <div className="grid grid-cols-2 gap-2">
                   {fields.map(([k, name], i) => (
                     <label key={k}>
-                      {name}
+                      {item.map.preset === 'zeshel'
+                        ? k === 'entities'
+                          ? '候选数组'
+                          : k === 'gold'
+                            ? '标准实体 ID'
+                            : k === 'pred'
+                              ? '预测 ID（可选）'
+                              : name
+                        : name}
                       <input
                         list={i < 4 ? 'keys' : 'fields'}
                         value={item.map[k]}
@@ -248,11 +283,11 @@ export function ExportDialog({ close, info }: { close: Close; info: Info }) {
           <Braces />
           <span>
             <b>清洗后数据集.jsonl</b>
-            <small>按采纳决策保留实体和关系</small>
+            <small>优先保留 Resolved Gold，再按采纳决策清洗</small>
           </span>
           <ArrowRight size={17} />
         </button>
-        <p>未审和存疑默认保留 A，若 A 无记录则保留 B。采纳缺失的一侧会保留原文并清空标注。</p>
+        <p>精修版优先。其余未审和存疑默认保留 A，若 A 无记录则保留 B。采纳缺失的一侧会保留原文并清空标注。</p>
         {error && <p role="alert">{error}</p>}
       </div>
     </Dialog>
@@ -268,6 +303,7 @@ export function Help({ close }: { close: Close }) {
           A: '采纳左侧 / 确认通过',
           B: '采纳右侧',
           X: '标为存疑',
+          E: '打开 / 关闭实体编辑器',
           N: '编辑审核意见',
           Esc: '结束编辑或关闭弹窗',
           '?': '快捷键帮助',

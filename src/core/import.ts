@@ -1,13 +1,14 @@
 import { records, object } from './stream'
+import { infer, template, documents, zeshel, type Preset } from './presets'
 import { EMPTY, type Dataset, type Version, type Sample, type Entity } from './types'
 
 const aliases = {
-  id: ['id', 'sample_id', 'doc_id', 'document_id', 'uid', '编号', '样本id'],
+  id: ['id', 'sample_id', 'mention_id', 'doc_id', 'document_id', 'uid', '编号', '样本id'],
   text: ['text', 'content', 'sentence', 'context', 'raw_text', '原文', '文本'],
   gold: ['gold', 'reference', 'ground_truth', 'annotator_a', '标注a'],
   pred: ['pred', 'prediction', 'predictions', 'predicted', 'model_a', 'annotator_b', '标注b'],
   entities: ['entities', 'spans', 'annotations', 'ner', 'labels', 'mentions', '实体'],
-  relations: ['relations', 'triples', 'spo_list', '关系', '三元组'],
+  relations: ['relations', 'triples', 'edges', 'spo_list', '关系', '三元组'],
   start: ['start', 'start_offset', 'offset', 'begin', 'start_pos', '起始'],
   end: ['end', 'end_offset', 'stop', 'end_pos', '终止'],
   mention: ['mention', 'surface', 'word', 'name', 'entity', 'text', '提及'],
@@ -17,8 +18,15 @@ const aliases = {
   confidence: ['confidence', 'score', 'prob', 'probability', '置信度'],
 }
 export type Key = keyof typeof aliases
-export type Mapping = Record<Key, string> & { utf16: boolean }
-export type Preview = { name: string; keys: string[]; fields: string[]; map: Mapping; example: string }
+export type Mapping = Record<Key, string> & { utf16: boolean; preset?: Preset }
+export type Preview = {
+  name: string
+  keys: string[]
+  fields: string[]
+  map: Mapping
+  base: Mapping
+  example: string
+}
 type Raw = Record<string, unknown>
 function value(v: unknown, path: string) {
   if (!path) return undefined
@@ -94,7 +102,8 @@ export async function preview(file: File): Promise<Preview> {
     name: file.name,
     keys,
     fields: [...new Set([...found, ...keys])],
-    map,
+    base: map,
+    map: template(infer(keys), map, keys),
     example: JSON.stringify(rows[0], null, 2).slice(0, 1800),
   }
 }
@@ -133,6 +142,8 @@ function normalize(
   const label = str(prop('label')) || '未分类'
   if (label === EMPTY) throw Error('∅ 为矩阵保留类型')
   const result: Entity = { start, end, mention: surface, label }
+  if (present(raw.mention_id ?? raw.span_id ?? raw.id))
+    result.mention_id = str(raw.mention_id ?? raw.span_id ?? raw.id)
   for (const k of ['kb_id', 'kb_name'] as const) if (str(prop(k))) result[k] = str(prop(k))
   if (present(prop('confidence'))) {
     const s = str(prop('confidence'))
@@ -209,18 +220,24 @@ export async function readDataset(
         progress(Math.round(((bytes + done) / total) * 100)),
       )) {
         n++
-        const row = parseRow(obj, m, n, two)
-        const old = rows.get(row.id)
-        if (old) {
-          if (row.text !== old.text) throw Error('同 ID 原文不一致 · ' + row.id)
-          if (old.versions[i]) {
-            if (!flat) throw Error('重复 ID · ' + row.id)
-            old.versions[i]!.entities.push(...row.versions[0]!.entities)
-            old.versions[i]!.relations.push(...row.versions[0]!.relations)
-          } else old.versions[i] = row.versions[0]
-        } else {
-          if (two) row.versions = i ? [null, row.versions[0]] : [row.versions[0], null]
-          rows.set(row.id, row)
+        const grouped = m.preset === 'kg' && Array.isArray(obj.documents)
+        const docs = grouped ? documents(obj) : [obj]
+        if (!docs.length) throw Error('没有可读取的文档')
+        for (const doc of docs) {
+          const row = m.preset === 'zeshel' ? zeshel(doc, m, n, two) : parseRow(doc, m, n, two)
+          if (grouped) row.scope = str(obj.group_id ?? obj.sample_id)
+          const old = rows.get(row.id)
+          if (old) {
+            if (row.text !== old.text) throw Error('同 ID 原文不一致 · ' + row.id)
+            if (old.versions[i]) {
+              if (!flat) throw Error('重复 ID · ' + row.id)
+              old.versions[i]!.entities.push(...row.versions[0]!.entities)
+              old.versions[i]!.relations.push(...row.versions[0]!.relations)
+            } else old.versions[i] = row.versions[0]
+          } else {
+            if (two) row.versions = i ? [null, row.versions[0]] : [row.versions[0], null]
+            rows.set(row.id, row)
+          }
         }
       }
     } catch (e) {
@@ -229,6 +246,12 @@ export async function readDataset(
     done += file.size
   }
   const embedded = maps[0].gold && maps[0].pred
-  const names = two ? files.map((f) => f.name) : embedded ? ['Gold', 'Pred'] : ['原始标注']
+  const names = two
+    ? files.map((f) => f.name)
+    : maps[0].preset === 'zeshel' && (maps[0].entities || maps[0].pred)
+      ? ['Gold', maps[0].pred ? 'Pred' : '检索 Top-1']
+      : embedded
+        ? ['Gold', 'Pred']
+        : ['原始标注']
   return { name: files.map((f) => f.name).join(' × '), names, rows: [...rows.values()], demo: false }
 }

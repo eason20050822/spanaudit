@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import {
+  ArrowDownWideNarrow,
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
@@ -14,6 +15,7 @@ import {
 } from 'lucide-react'
 import { type Filter, type Kind, initialFilter, kinds, titles } from '../core/types'
 import type { Info, View } from '../rpc'
+import { severity } from './Audit'
 import { Select, Tag } from './common'
 export type Change = (next: Filter) => void
 export function Queue({
@@ -104,6 +106,16 @@ export function Queue({
               <SlidersHorizontal size={16} />
             </button>
           </div>
+          {!!view.riskCount && (
+            <button
+              className={'risk-sort ' + (filter.byRisk ? 'active' : '')}
+              aria-pressed={!!filter.byRisk}
+              onClick={() => set({ byRisk: !filter.byRisk })}
+            >
+              <ArrowDownWideNarrow size={15} /> {filter.byRisk ? '风险从高到低' : '按风险分排序'}{' '}
+              <span className="ml-auto">已预审 {view.riskCount}</span>
+            </button>
+          )}
           {advanced && (
             <div className="advanced grid grid-cols-2 gap-2">
               {!single && (
@@ -213,6 +225,7 @@ export function Queue({
                     size={14}
                   />
                   <strong className="mono truncate">{s.id}</strong>
+                  {s.risk !== undefined && <span className={'risk-score ' + severity(s.risk)}>{s.risk}</span>}
                   {s.note && <MessageSquare size={13} className="muted shrink-0" />}
                   {!single && (
                     <span className="ml-auto flex items-center gap-1">

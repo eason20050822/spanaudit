@@ -42,5 +42,12 @@ export function matches(item: Case, f: Filter, r: Review, pair: Pair) {
 export function summary(item: Case, reviews: Reviews) {
   const errors = [...new Set(item.diff.map((d) => d.kind).filter((k) => k !== 'EXACT'))] as Kind[]
   const r = reviews.get(item.row.id) ?? blank()
-  return { id: item.row.id, text: item.row.text.slice(0, 130), errors, decision: r.decision, note: !!r.note }
+  return {
+    id: item.row.id,
+    text: item.row.text.slice(0, 130),
+    errors,
+    risk: r.risk?.score,
+    decision: r.decision,
+    note: !!r.note,
+  }
 }

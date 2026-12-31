@@ -1,4 +1,6 @@
+import { auditBatch, validate, idle, type Progress } from './core/audit'
 import { openDB, type IDBPDatabase } from 'idb'
+import { graph } from './core/relations'
 import { compare } from './core/align'
 import { evaluate } from './core/metrics'
 import { demo } from './core/demo'
@@ -17,6 +19,22 @@ let source: Source = 'demo',
 let reviews: Reviews = new Map()
 let recent: { name: string; key: string } | undefined
 let memoryFile: Dataset | undefined
+let job: AbortController | undefined
+let progress: Progress = idle
+let riskCount = 0
+function stopAudit() {
+  job?.abort()
+  job = undefined
+  progress = idle
+}
+async function saveReview(id: string, review: ReturnType<typeof blank>) {
+  reviews.set(id, review)
+  try {
+    await db?.put('reviews', { id, review }, [key, id])
+  } catch {
+    db = undefined
+  }
+}
 let reviewed = 0,
   flagged = 0
 let lastFilter = '',
@@ -54,6 +72,7 @@ async function restore(): Promise<Dataset | undefined> {
   return { ...meta, rows }
 }
 async function activate(s: Source, requested?: Pair): Promise<Info> {
+  stopAudit()
   const p = s === 'demo' ? 'demo-v1' : recent!.key
   const dataset = p === project ? data : s === 'demo' ? demo() : await restore()
   if (!dataset) throw Error('本地数据不可用，请重新导入')
@@ -79,7 +98,9 @@ async function activate(s: Source, requested?: Pair): Promise<Info> {
   fallbackReviews.set(key, reviews)
   reviewed = 0
   flagged = 0
+  riskCount = 0
   reviews.forEach((r) => {
+    if (r.risk) riskCount++
     if (r.decision) reviewed++
     if (r.decision === 'X') flagged++
   })
@@ -101,8 +122,8 @@ async function activate(s: Source, requested?: Pair): Promise<Info> {
   }
   return info
 }
-async function query({ filter, id, index, step }: Action['query'][0]): Promise<View> {
-  const hash = JSON.stringify(filter)
+async function query({ filter, id, index, step, pin }: Action['query'][0]): Promise<View> {
+  const hash = JSON.stringify([filter, pin])
   if (hash !== lastFilter) {
     watchNotes = !!filter.query.trim()
     watchDecision = ['done', 'pending', 'flagged'].includes(filter.tab)
@@ -114,13 +135,18 @@ async function query({ filter, id, index, step }: Action['query'][0]): Promise<V
       filter.confidence === null &&
       !watchNotes
         ? cases
-        : cases.filter((c) => matches(c, filter, reviews.get(c.row.id) ?? blank(), pair))
+        : cases.filter((c) => c.row.id === pin || matches(c, filter, reviews.get(c.row.id) ?? blank(), pair))
+    if (filter.byRisk)
+      filtered = [...filtered].sort(
+        (a, b) => (reviews.get(b.row.id)?.risk?.score ?? -1) - (reviews.get(a.row.id)?.risk?.score ?? -1),
+      )
     lastFilter = hash
   }
   const target = id ?? position
   let i =
     index ?? (filtered[cursor]?.row.id === target ? cursor : filtered.findIndex((c) => c.row.id === target))
-  i = Math.min(filtered.length - 1, Math.max(0, Math.max(0, i) + (step ?? 0)))
+  if (i < 0 && target && id === undefined) i = cursor - (step === 1 ? 1 : 0)
+  i = Math.min(filtered.length - 1, Math.max(0, i + (step ?? 0)))
   cursor = i
   const start = Math.floor(Math.max(0, i) / 60) * 60,
     current = filtered[i]
@@ -135,6 +161,7 @@ async function query({ filter, id, index, step }: Action['query'][0]): Promise<V
     start,
     index: i,
     size: filtered.length,
+    riskCount,
     reviewed,
     flagged,
     persistent: !!db,
@@ -176,6 +203,7 @@ async function handle({ id, cmd, arg }: Message) {
     case 'peek':
       return Promise.all(arg.map(preview))
     case 'open': {
+      stopAudit()
       let prev = -1
       const dataset = await readDataset(arg.files, arg.maps, (n) => {
         if (prev !== n) {
@@ -236,6 +264,44 @@ async function handle({ id, cmd, arg }: Message) {
       return activate(arg)
     case 'pair':
       return activate(source, arg)
+    case 'auditStatus':
+      return progress
+    case 'cancelAudit': {
+      if (progress.running) {
+        job?.abort()
+        progress = { ...progress, running: false, message: '预审已停止，已完成的结果已保留' }
+      }
+      return progress
+    }
+    case 'audit': {
+      if (progress.running) throw Error('当前已有预审任务')
+      validate(arg.config)
+      const snapshot = cases.filter((c) => matches(c, arg.filter, reviews.get(c.row.id) ?? blank(), pair))
+      if (!snapshot.length) throw Error('当前筛选结果为空')
+      const task = new AbortController()
+      job = task
+      void auditBatch(
+        snapshot,
+        pair,
+        arg.config,
+        task.signal,
+        async (id, risk) => {
+          if (task !== job || task.signal.aborted) return
+          const review = reviews.get(id) ?? blank()
+          if (!review.risk) riskCount++
+          lastFilter = ''
+          await saveReview(id, { ...review, risk })
+        },
+        (p) => {
+          if (task === job) progress = p
+        },
+      ).catch((e) => {
+        if (task === job) progress = { ...progress, running: false, message: e.message }
+      })
+      return progress
+    }
+    case 'graph':
+      return graph(cases, pair, arg.id, arg.cross)
     case 'query':
       return query(arg)
     case 'save': {
@@ -243,14 +309,10 @@ async function handle({ id, cmd, arg }: Message) {
         old = reviews.get(item) ?? blank()
       reviewed += Number(!!review.decision) - Number(!!old.decision)
       flagged += Number(review.decision === 'X') - Number(old.decision === 'X')
-      reviews.set(item, review)
+      if (old.risk) review.risk = old.risk
       if ((watchDecision && old.decision !== review.decision) || (watchNotes && old.note !== review.note))
         lastFilter = ''
-      try {
-        await db?.put('reviews', arg, [key, item])
-      } catch {
-        db = undefined
-      }
+      await saveReview(item, review)
       return !!db
     }
     case 'export':
