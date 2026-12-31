@@ -97,6 +97,7 @@ export interface Evidence {
   located: boolean
 }
 export interface Link {
+  moved?: boolean
   id: string
   head: string
   tail: string

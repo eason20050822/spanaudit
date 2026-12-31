@@ -3,6 +3,11 @@ import { openDB, type IDBPDatabase } from 'idb'
 import { graph } from './core/relations'
 import { compare } from './core/align'
 import { evaluate } from './core/metrics'
+import { groupDemo } from './core/groupDemo'
+import { advance, emptyHistory, resolveGroup, type History } from './core/groupEdit'
+import { indexGroup } from './core/groups'
+import { clusterMetrics } from './core/clusterMetrics'
+import { groupReview } from './core/groupReview'
 import { demo } from './core/demo'
 import { preview, readDataset } from './core/import'
 import { jsonl, markdown } from './core/export'
@@ -73,8 +78,8 @@ async function restore(): Promise<Dataset | undefined> {
 }
 async function activate(s: Source, requested?: Pair): Promise<Info> {
   stopAudit()
-  const p = s === 'demo' ? 'demo-v1' : recent!.key
-  const dataset = p === project ? data : s === 'demo' ? demo() : await restore()
+  const p = s === 'demo' ? 'demo-v1' : s === 'group' ? 'group-demo-v1' : recent!.key
+  const dataset = p === project ? data : s === 'demo' ? demo() : s === 'group' ? groupDemo() : await restore()
   if (!dataset) throw Error('本地数据不可用，请重新导入')
   const selected: Pair = requested ?? (await get(p + '-pair')) ?? [0, dataset.names.length > 1 ? 1 : -1]
   const k = p + ':' + selected.join(':')
@@ -83,10 +88,13 @@ async function activate(s: Source, requested?: Pair): Promise<Info> {
     const entries = await db.getAll('reviews', IDBKeyRange.bound([k], [k, []]))
     for (const r of entries) saved.set(r.id, r.review)
   }
-  const batch = dataset.rows.map((row) => {
-    const [a, b] = sides(row, selected)
-    return { row, diff: selected[1] < 0 ? [] : compare(a, b) }
-  })
+  const groups = dataset.rows[0].group ? dataset.rows.map((r) => r.id) : undefined
+  const batch = groups
+    ? []
+    : dataset.rows.map((row) => {
+        const [a, b] = sides(row, selected)
+        return { row, diff: selected[1] < 0 ? [] : compare(a, b) }
+      })
   const metrics = evaluate(batch, selected)
   data = dataset
   cases = batch
@@ -112,7 +120,9 @@ async function activate(s: Source, requested?: Pair): Promise<Info> {
     name: data.name,
     names: data.names,
     demo: data.demo,
-    count: cases.length,
+    count: dataset.rows.length,
+    project,
+    groups,
     pair,
     metrics,
     issues: cases.filter((c) => c.diff.some((d) => d.kind !== 'EXACT')).length,
@@ -198,7 +208,8 @@ async function handle({ id, cmd, arg }: Message) {
       } catch {
         db = undefined
       }
-      return activate(recent && (await get('source')) === 'file' ? 'file' : 'demo')
+      const last = await get('source')
+      return activate(last === 'group' ? 'group' : recent && last === 'file' ? 'file' : 'demo')
     }
     case 'peek':
       return Promise.all(arg.map(preview))
@@ -229,6 +240,7 @@ async function handle({ id, cmd, arg }: Message) {
             weight = 0
           for (const [i, row] of rows.entries()) {
             weight +=
+              (row.group ? JSON.stringify(row.group).length : 0) +
               row.text.length +
               row.versions.reduce(
                 (s, v) => s + (v?.entities.length ?? 0) * 160 + (v?.relations.length ?? 0) * 128,
@@ -299,6 +311,58 @@ async function handle({ id, cmd, arg }: Message) {
         if (task === job) progress = { ...progress, running: false, message: e.message }
       })
       return progress
+    }
+    case 'groupStats': {
+      if (!info.groups || arg.project !== project) throw Error('样本组已切换')
+      const result: Action['groupStats'][1] = []
+      const histories = arg.baseline
+        ? []
+        : await Promise.all(data.rows.map((r) => get(key + '-resolved-' + r.id)))
+      for (const [i, row] of data.rows.entries()) {
+        const source = row.group!
+        const reference = indexGroup(source.reference!)
+        const current = indexGroup(resolveGroup(source.original, histories[i]?.past ?? []))
+        const m = clusterMetrics(reference, current)
+        result.push({
+          id: row.id,
+          pairwise: m.pairwise?.f1,
+          b3: m.b3?.f1,
+          accuracy: m.relations.accuracy,
+          over: [m.overPairs, m.over[0]],
+          under: [m.underPairs, m.fragmented[0]],
+          edge: [m.relations.errors.length, m.relations.errors[0]?.b],
+        })
+      }
+      return result
+    }
+    case 'group': {
+      const src = data.rows.find((r) => r.id === arg.id)?.group
+      if (!src || project !== arg.project) throw Error('样本组已切换')
+      const k = key + '-resolved-' + arg.id
+      const before: History = (await get(k)) ?? emptyHistory()
+      const history = arg.command ? advance(before, arg.command) : before
+      const result = groupReview(src, history)
+      if (history !== before) await put(k, history)
+      if (position !== arg.id) {
+        position = arg.id
+        await put(key + '-pos', position)
+      }
+      return { ...result, persistent: !!db }
+    }
+    case 'groupExport': {
+      if (!info.groups || project !== arg.project) throw Error('样本组已切换')
+      const parts: BlobPart[] = []
+      for (const row of data.rows) {
+        if (arg.id && row.id !== arg.id) continue
+        const history: History = (await get(key + '-resolved-' + row.id)) ?? emptyHistory()
+        const out = arg.log
+          ? { id: row.id, edits: history.past }
+          : resolveGroup(row.group!.original, history.past)
+        if (parts.length) parts.push(',\n')
+        parts.push(JSON.stringify(out, null, 2))
+      }
+      if (!parts.length) throw Error('未知样本组')
+      return new Blob(arg.id ? parts : ['[\n', ...parts, '\n]'], { type: 'application/json;charset=utf-8' })
     }
     case 'graph':
       return graph(cases, pair, arg.id, arg.cross)

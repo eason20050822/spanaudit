@@ -31,6 +31,7 @@ export interface Version {
   relations: unknown[]
 }
 export interface Sample {
+  group?: import('./groups').GroupSource
   id: string
   text: string
   versions: (Version | null)[]

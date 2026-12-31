@@ -1,3 +1,4 @@
+import { indexGroup } from './groups'
 import { records, object } from './stream'
 import { infer, template, documents, zeshel, type Preset } from './presets'
 import { EMPTY, type Dataset, type Version, type Sample, type Entity } from './types'
@@ -209,6 +210,8 @@ export async function readDataset(
 ): Promise<Dataset> {
   const two = files.length === 2,
     rows = new Map<string, Sample>()
+  const group = maps.some((m) => m.preset === 'group')
+  if (group && !maps.every((m) => m.preset === 'group')) throw Error('双文件需同时使用多文档 Group JSON 预设')
   let done = 0
   const total = files.reduce((t, f) => t + f.size, 0)
   for (const [i, file] of files.entries()) {
@@ -220,6 +223,19 @@ export async function readDataset(
         progress(Math.round(((bytes + done) / total) * 100)),
       )) {
         n++
+        if (group) {
+          const { id } = indexGroup(obj)
+          const prior = rows.get(id)
+          if (i === 0) {
+            if (prior) throw Error('重复样本组 ID · ' + id)
+            rows.set(id, { id, text: '', versions: [], group: { original: obj } })
+          } else {
+            if (!prior?.group) throw Error('样本组 ID 不匹配，请核对 group_id / sample_id · ' + id)
+            if (prior.group.reference) throw Error('重复样本组 ID · ' + id)
+            prior.group = { reference: prior.group.original, original: obj }
+          }
+          continue
+        }
         const grouped = m.preset === 'kg' && Array.isArray(obj.documents)
         const docs = grouped ? documents(obj) : [obj]
         if (!docs.length) throw Error('没有可读取的文档')
@@ -245,6 +261,8 @@ export async function readDataset(
     }
     done += file.size
   }
+  if (group && two && [...rows.values()].some((r) => !r.group?.reference))
+    throw Error('B 文件缺少对应的样本组，请核对 group_id / sample_id')
   const embedded = maps[0].gold && maps[0].pred
   const names = two
     ? files.map((f) => f.name)

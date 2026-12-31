@@ -1,6 +1,6 @@
 {
   "name": "spanaudit",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -11,6 +11,7 @@
     "build:offline": "vite build --mode offline",
     "preview": "vite preview",
     "test": "vitest run",
+    "test:clusters": "vitest run tests/groups.test.ts --coverage --coverage.include=src/core/clusterMetrics.ts --coverage.reporter=text --coverage.thresholds.100",
     "e2e": "playwright test"
   },
   "dependencies": {
@@ -28,6 +29,7 @@
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "^5.0.0",
+    "@vitest/coverage-v8": "4.1.12",
     "tailwindcss": "^4.1.0",
     "typescript": "~5.9.3",
     "vite": "^7.2.0",

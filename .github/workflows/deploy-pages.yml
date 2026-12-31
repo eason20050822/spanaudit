@@ -27,6 +27,7 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm run typecheck
       - run: npm test
+      - run: npm run test:clusters
       - run: npm run build
       - run: npm run build:offline
       - run: npx playwright install --with-deps --only-shell chromium

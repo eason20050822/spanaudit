@@ -1,5 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowRight, Braces, Check, Database, FileText, FolderOpen, ShieldCheck, Upload } from 'lucide-react'
+import {
+  ArrowRight,
+  Network,
+  Braces,
+  Check,
+  Database,
+  FileText,
+  FolderOpen,
+  ShieldCheck,
+  Upload,
+} from 'lucide-react'
 import type { Info, Source } from '../rpc'
 import { rpc } from '../client'
 import type { Key, Preview } from '../core/import'
@@ -57,8 +67,13 @@ export function ImportDialog({
     void work(async () => {
       if (pick.length > 2) throw Error('每次请选择 1 或 2 个文件')
       const previews = await rpc('peek', pick)
-      setFiles(pick)
-      setItems(previews)
+      const reverse =
+        previews.length === 2 &&
+        previews.every((p) => p.map.preset === 'group') &&
+        previews[0].keys.includes('graph') &&
+        previews[1].keys.includes('proposed_reference')
+      setFiles(reverse ? [...pick].reverse() : pick)
+      setItems(reverse ? [...previews].reverse() : previews)
       setActive(0)
     })
   }
@@ -107,13 +122,17 @@ export function ImportDialog({
               <span>JSONL、JSON、CSV　·　UTF-8</span>
             </button>
             <p>
-              单文件可直接质检，也可内嵌 gold 和 pred。选择两份文件时按 ID
-              对齐，首份在左侧。导入后可切换左右版本。
+              单文档支持实体与关系标注。多文档 Group JSON
+              保留整组文档、实体簇与证据。可导入一份原图或两份对照图。
             </p>
             <div className="local-hint">
               <ShieldCheck size={16} />
               在浏览器内导入和保存，AI 预审需单独启用
             </div>
+            <button disabled={busy} className="group-entry" onClick={() => load('group')}>
+              <Network size={17} /> 多文档同名混淆演示（3 篇短文）
+              <ArrowRight size={16} />
+            </button>
             <button disabled={busy} className="project-link" onClick={() => load('demo')}>
               <Database size={17} />
               专利与石油地质 · 示例 40 条 <ArrowRight size={16} />
@@ -149,74 +168,110 @@ export function ImportDialog({
                   setItems(items.map((it, i) => (i === active ? { ...it, map } : it)))
                 }}
               >
-                {Object.entries(presets).map(([k, v]) => (
-                  <option key={k} value={k}>
-                    {v}
-                  </option>
-                ))}
+                {Object.entries(presets)
+                  .filter(([k]) => k !== 'zeshel' || item.map.preset === 'zeshel')
+                  .map(([k, v]) => (
+                    <option key={k} value={k}>
+                      {v}
+                    </option>
+                  ))}
               </Select>
               <span className="preset-note">
-                {item.map.preset === 'zeshel'
-                  ? item.map.pred
-                    ? '使用显式预测'
-                    : '按检索排名取 Top-1'
-                  : item.keys.includes('documents')
-                    ? '按文档拆分，保留证据'
-                    : '自动匹配，可手动调整'}
+                {item.map.preset === 'group'
+                  ? '按样本组审校，保留原图结构'
+                  : item.map.preset === 'zeshel'
+                    ? item.map.pred
+                      ? '使用显式预测'
+                      : '按检索排名取 Top-1'
+                    : item.keys.includes('documents')
+                      ? '按文档拆分，保留证据'
+                      : '自动匹配，可手动调整'}
               </span>
             </div>
             <div className="mapping grid gap-5">
-              <div>
-                <h3>字段映射</h3>
-                <div className="grid grid-cols-2 gap-2">
-                  {fields.map(([k, name], i) => (
-                    <label key={k}>
-                      {item.map.preset === 'zeshel'
-                        ? k === 'entities'
-                          ? '候选数组'
-                          : k === 'gold'
-                            ? '标准实体 ID'
-                            : k === 'pred'
-                              ? '预测 ID（可选）'
-                              : name
-                        : name}
-                      <input
-                        list={i < 4 ? 'keys' : 'fields'}
-                        value={item.map[k]}
-                        placeholder={k}
-                        onChange={(e) => update(k, e.target.value)}
-                      />
-                    </label>
-                  ))}
+              {item.map.preset === 'group' ? (
+                <section className="group-import">
+                  <h3>多文档图谱</h3>
+                  <p>
+                    {item.keys.includes('proposed_reference')
+                      ? 'proposed_reference · 实体、提及与关系'
+                      : 'graph + evidence · 节点、三元组与证据'}
+                  </p>
+                  <p>按 group_id / sample_id 配对。用文档 ID 和码点偏移对齐提及，提及 ID 用于补充匹配。</p>
+                  {items.length === 2 ? (
+                    <>
+                      <p>A 为参照图，B 为待修图。导出沿用 B 的结构。</p>
+                      <button
+                        className="btn"
+                        disabled={busy}
+                        onClick={() => {
+                          setFiles([...files].reverse())
+                          setItems([...items].reverse())
+                          setActive(1 - active)
+                        }}
+                      >
+                        交换 A / B
+                      </button>
+                    </>
+                  ) : (
+                    <p>单图可直接拆合。需计算聚类指标时，请同时选中两份文件。</p>
+                  )}
+                </section>
+              ) : (
+                <div>
+                  <h3>字段映射</h3>
+                  <div className="grid grid-cols-2 gap-2">
+                    {fields.map(([k, name], i) => (
+                      <label key={k}>
+                        {item.map.preset === 'zeshel'
+                          ? k === 'entities'
+                            ? '候选数组'
+                            : k === 'gold'
+                              ? '标准实体 ID'
+                              : k === 'pred'
+                                ? '预测 ID（可选）'
+                                : name
+                          : name}
+                        <input
+                          list={i < 4 ? 'keys' : 'fields'}
+                          value={item.map[k]}
+                          placeholder={k}
+                          onChange={(e) => update(k, e.target.value)}
+                        />
+                      </label>
+                    ))}
+                  </div>
+                  <datalist id="keys">
+                    {item.keys.map((k) => (
+                      <option key={k} value={k} />
+                    ))}
+                  </datalist>
+                  <datalist id="fields">
+                    {item.fields.map((k) => (
+                      <option key={k} value={k} />
+                    ))}
+                  </datalist>
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      checked={item.map.utf16}
+                      onChange={(e) => update('utf16', e.target.checked)}
+                    />
+                    偏移使用 UTF-16 单元
+                  </label>
                 </div>
-                <datalist id="keys">
-                  {item.keys.map((k) => (
-                    <option key={k} value={k} />
-                  ))}
-                </datalist>
-                <datalist id="fields">
-                  {item.fields.map((k) => (
-                    <option key={k} value={k} />
-                  ))}
-                </datalist>
-                <label className="check">
-                  <input
-                    type="checkbox"
-                    checked={item.map.utf16}
-                    onChange={(e) => update('utf16', e.target.checked)}
-                  />
-                  偏移使用 UTF-16 单元
-                </label>
-              </div>
+              )}
               <div className="preview">
                 <h3>首条记录</h3>
                 <pre>{item.example}</pre>
-                <p>
-                  支持点号路径。偏移默认为 Unicode 码点，起点从 0 开始，终点不包含在内。
-                  {files.length === 2
-                    ? '每份文件取一个版本。若同时映射 gold、pred，优先取 gold。'
-                    : 'gold / pred 可直接映射到实体数组或标注对象。'}
-                </p>
+                {item.map.preset !== 'group' && (
+                  <p>
+                    支持点号路径。偏移默认为 Unicode 码点，起点从 0 开始，终点不包含在内。
+                    {files.length === 2
+                      ? '每份文件取一个版本。若同时映射 gold、pred，优先取 gold。'
+                      : 'gold / pred 可直接映射到实体数组或标注对象。'}
+                  </p>
+                )}
               </div>
             </div>
             {info.previous && (

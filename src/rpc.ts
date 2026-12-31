@@ -4,8 +4,10 @@ import type { Filter, Pair, Metrics, Case, Review } from './core/types'
 import type { Mapping, Preview } from './core/import'
 import type { summary } from './core/query'
 
-export type Source = 'demo' | 'file'
+export type Source = 'demo' | 'file' | 'group'
 export interface Info {
+  groups?: string[]
+  project: string
   name: string
   names: string[]
   demo: boolean
@@ -29,7 +31,22 @@ export interface View {
   riskCount: number
   persistent: boolean
 }
+export interface GroupStats {
+  id: string
+  pairwise?: number
+  b3?: number
+  accuracy?: number | null
+  over: [number, string?]
+  under: [number, string?]
+  edge: [number, string?]
+}
 export type Action = {
+  groupStats: [{ project: string; baseline: boolean }, GroupStats[]]
+  group: [
+    { id: string; project: string; command?: import('./core/groupEdit').Command },
+    import('./core/groupReview').GroupReview & { persistent: boolean },
+  ]
+  groupExport: [{ project: string; id?: string; log?: boolean }, Blob]
   boot: [undefined, Info]
   peek: [File[], Preview[]]
   open: [{ files: File[]; maps: Mapping[] }, Info]

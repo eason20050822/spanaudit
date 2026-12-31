@@ -4,8 +4,9 @@ import type { Sample, Entity } from './types'
 
 type Raw = Record<string, unknown>
 export const presets = {
+  group: '多文档图谱合并/拆分（Group JSON）',
   standard: '标准实体消歧 JSONL',
-  zeshel: 'ZESHEL 候选消歧格式',
+  zeshel: '旧版候选格式',
   kg: '知识图谱三元组 JSONL',
 }
 export type Preset = keyof typeof presets
@@ -35,6 +36,11 @@ const predKeys = [
   'prediction',
 ]
 export function infer(keys: string[]): Preset {
+  if (
+    keys.includes('documents') &&
+    (keys.includes('proposed_reference') || (keys.includes('graph') && keys.includes('evidence')))
+  )
+    return 'group'
   if (keys.includes('documents') || keys.includes('proposed_reference')) return 'kg'
   if (
     (first(keys, candidateKeys) || first(keys, goldKeys.slice(0, 5))) &&
@@ -47,6 +53,7 @@ export function infer(keys: string[]): Preset {
 }
 
 export function template(preset: Preset, base: Mapping, keys: string[]): Mapping {
+  if (preset === 'group') return { ...base, preset, id: first(keys, ['group_id', 'sample_id']) }
   if (preset === 'zeshel') {
     const pred = first(keys, predKeys)
     return {
@@ -105,7 +112,7 @@ export function zeshel(row: Raw, m: Mapping, n: number, two: boolean): Sample {
   const right = str(context.right ?? row.context_right ?? row.right_context)
   const mention = str(read(row, m.mention))
   const full = str(read(row, m.text))
-  if (!mention) throw Error('ZESHEL 缺少提及文本')
+  if (!mention) throw Error('旧版候选记录缺少提及文本')
   const fromParts = [left, mention, right].filter(Boolean).join(' ')
   const text = full && !(full === mention && (left || right)) ? full : fromParts
   const chars = Array.from(text)

@@ -68,6 +68,7 @@ dialog::backdrop,
   color: var(--accent);
   padding: 13px 0 18px;
 }
+.group-entry,
 .project-link,
 .export-card {
   display: flex;
@@ -81,10 +82,12 @@ dialog::backdrop,
 .project-link:last-child {
   padding-bottom: 0;
 }
+.group-entry:hover,
 .project-link:hover,
 .export-card:hover {
   color: var(--accent);
 }
+.group-entry svg:last-child,
 .project-link svg:last-child,
 .export-card svg:last-child {
   margin-left: auto;

@@ -1,4 +1,6 @@
 import { test as base, expect, type Page } from '@playwright/test'
+import { groupDemo } from '../src/core/groupDemo'
+import { topology, record } from '../src/core/groups'
 import { readFile } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
 
@@ -469,4 +471,184 @@ test('首帧可操作，标题出现当帧即可用快捷键', async ({ page, co
   await expect(page.locator('h1')).toHaveText('PET-002')
   await page.reload()
   await expect(page.locator('h1')).toHaveText('PET-003')
+})
+
+const exampleGroup = groupDemo().rows[0].group!
+async function groupStudio(page: Page) {
+  await button(page, '导入数据').click()
+  await page.locator('.group-entry').click()
+  await expect(page.locator('.group-doc')).toHaveCount(3)
+}
+async function splitPerson(page: Page) {
+  await page.getByLabel('拆分提及 m4').check()
+  await page.getByPlaceholder('默认使用选中提及').fill('林舟 · 编剧')
+  await page.getByLabel('冲突溯因').selectOption('IDENTITY_CONFLICT')
+}
+async function exportGraph(page: Page, format: string) {
+  const wait = page.waitForEvent('download')
+  await button(page, '导出 ' + format).click()
+  const d = await wait
+  expect(d.suggestedFilename()).toBe('图谱对照.' + format.toLowerCase())
+  return readFile(await d.path())
+}
+test.describe('高清对照', () => {
+  test.use({ deviceScaleFactor: 2 })
+  test('多文档 · 断网拆分合并、刷新、重做、端点重排与原结构导出', async ({ page, context }) => {
+    await context.setOffline(true)
+    await go(page, offline)
+    await groupStudio(page)
+    await expect(page.locator('.cluster-mark.focus')).toHaveCount(2)
+    await expect(page.locator('.cluster-item.active')).toContainText('疑似同名误合并')
+    await button(page, 'D02').click()
+    await expect(page.locator('.group-doc')).toHaveCount(1)
+    await button(page, '全部文档').click()
+    await splitPerson(page)
+    await page.mouse.move(0, 0)
+    await page.screenshot({ path: 'docs/assets/groups.png', animations: 'disabled' })
+    await button(page, '拆分实体 · 1').click()
+    await expect(page.locator('.group-docs footer')).toContainText('2 条边已重分配')
+    await expect(page.locator('.cluster-item')).toHaveCount(7)
+    await page.getByLabel('合并簇 N02').check()
+    await page.getByLabel('合并簇 N06').check()
+    await button(page, '合并实体 · 2').click()
+    await expect(page.locator('.group-docs footer')).toContainText('4 条边已重分配')
+    await button(page, '撤销').click()
+    await expect(page.locator('.cluster-item')).toHaveCount(7)
+    await page.reload()
+    await expect(page.locator('.cluster-item')).toHaveCount(7)
+    await button(page, '重做').click()
+    await expect(page.locator('.cluster-item')).toHaveCount(6)
+    await expect(page.locator('.cluster-item .g-alert')).toHaveCount(0)
+    await page.getByRole('link', { name: '评测看板' }).click()
+    await expect(page.locator('.g-scores strong')).toHaveText(['100.0%', '100.0%', '100.0%'])
+    await button(page, 'A / B 原图').click()
+    await expect(page.locator('.g-scores strong')).toHaveText(['57.1%', '87.0%', '14.3%'])
+    const cleaned = JSON.parse((await download(page, '清洗后图谱.json')).text)
+    expect(cleaned.evidence.node_mentions.N02).toEqual(['m2', 'm7', 'm9'])
+    expect(cleaned.evidence.node_mentions.R001).toEqual(['m4'])
+    expect(cleaned.evidence.node_mentions.N06).toBeUndefined()
+    expect(cleaned.graph.triples[2].head).toBe('R001')
+    expect(cleaned.graph.triples[5].head).toBe('N02')
+    expect(cleaned.evidence.relations).toEqual(record(exampleGroup.original.evidence).relations)
+    const log = JSON.parse((await download(page, '拆合记录.json')).text)
+    expect(log.edits[0].reason).toBe('IDENTITY_CONFLICT')
+    await button(page, '关系').click()
+    await expect(page.locator('.dual-network .graph-edge[data-event=moved]')).toHaveCount(8)
+    await expect(page.locator('.g-evidence mark')).toContainText('白帆剧团')
+    await page.mouse.move(0, 0)
+    await page.screenshot({ path: 'docs/assets/reassigned.png', animations: 'disabled' })
+    const svg = (await exportGraph(page, 'SVG')).toString()
+    expect(svg).toContain('Resolved Gold')
+    expect(svg).toContain('data-event="moved"')
+    expect(svg).toContain('arrow-right-moved')
+    expect(svg).not.toContain('<script')
+    const png = await exportGraph(page, 'PNG')
+    expect(png.subarray(1, 4).toString()).toBe('PNG')
+    expect(png.readUInt32BE(16)).toBeGreaterThanOrEqual(3000)
+    expect(png.length).toBeGreaterThan(15000)
+    await button(page, '当前图 · A / B').click()
+    await expect(page.locator('.dual-network .graph-edge[data-event=bad]')).toHaveCount(12)
+  })
+})
+test('多文档 · 双文件反序导入、Pairwise 与 B³、错簇和端点下钻', async ({ page }) => {
+  await go(page)
+  await load(page, [
+    { name: 'input.json', data: JSON.stringify(exampleGroup.original) },
+    { name: 'reference.json', data: JSON.stringify(exampleGroup.reference) },
+  ])
+  await expect(page.getByLabel('导入预设')).toHaveValue('group')
+  await expect(page.locator('.files button').first()).toContainText('reference.json')
+  await button(page, '交换 A / B').click()
+  await expect(page.locator('.files button').first()).toContainText('input.json')
+  await button(page, '交换 A / B').click()
+  await button(page, '开始审校').click()
+  await expect(page.locator('.cluster-item')).toHaveCount(6)
+  await page.getByRole('link', { name: '评测看板' }).click()
+  await expect(page.locator('.g-scores strong')).toHaveText(['57.1%', '87.0%', '14.3%'])
+  await expect(page.locator('.g-cases section').first()).toContainText('1 对')
+  await expect(page.locator('.g-cases section').last()).toContainText('2 对')
+  await page.locator('.g-cases button').filter({ hasText: 'N06' }).click()
+  await expect(page.locator('.cluster-item')).toHaveCount(2)
+  await expect(page.locator('.cluster-item.active')).toContainText('云研院')
+  await page.getByRole('link', { name: '评测看板' }).click()
+  await expect(page.locator('.endpoint-row')).toHaveCount(6)
+  await page.locator('.endpoint-row').filter({ hasText: '创作' }).click()
+  await expect(page.locator('.edge-details')).toContainText('头端错误')
+  await expect(page.locator('.g-evidence mark')).toContainText('白帆剧团')
+  await page
+    .locator('.dual-network article')
+    .last()
+    .locator('.graph-edge')
+    .filter({ hasText: '标定' })
+    .locator('rect')
+    .click()
+  await expect(page.locator('.g-evidence mark')).toContainText('近岸')
+})
+test('多文档 · 单图缺失绑定不得静默拆分，切换组及导出数组时保存人工依据', async ({ page }) => {
+  await go(page)
+  const original = structuredClone(exampleGroup.original)
+  delete record(topology(original).links.r3).head_mention
+  await load(page, [
+    { name: 'two.json', data: JSON.stringify([original, { ...exampleGroup.original, sample_id: 'other' }]) },
+  ])
+  await button(page, '开始审校').click()
+  await page.locator('.cluster-item button').filter({ hasText: 'N01' }).click()
+  await splitPerson(page)
+  await expect(page.locator('.manual-bind')).toContainText('待人工确认')
+  await expect(button(page, '拆分实体 · 1')).toBeDisabled()
+  await page.getByLabel('确认 r3 head').selectOption('m4')
+  await button(page, '拆分实体 · 1').click()
+  await expect(page.locator('.cluster-item')).toHaveCount(7)
+  await button(page, '下一组').click()
+  await expect(page.locator('.cluster-item')).toHaveCount(6)
+  await page.reload()
+  await expect(page.getByLabel('样本组')).toHaveValue('other')
+  await page.keyboard.press('k')
+  await expect(page.getByLabel('样本组')).toHaveValue('DEMO-01')
+  const both = JSON.parse((await download(page, '全部样本组.json')).text)
+  expect(both[0].evidence.relations.r3.head_mention).toBe('m4')
+  expect(both[0].graph.triples[2].head).toBe('R001')
+  expect(both[1].graph.triples[2].head).toBe('N01')
+})
+test('多文档 · 375px 断网文档、指标与对比图无横向溢出', async ({ page, context }) => {
+  await page.setViewportSize({ width: 375, height: 812 })
+  await context.setOffline(true)
+  await go(page, offline)
+  await groupStudio(page)
+  const check = async () =>
+    expect(
+      await page.evaluate(() =>
+        Math.max(
+          ...['body', '.group-work', '.cluster-layout', '.graph-review', '.group-report'].flatMap((q) =>
+            Array.from(document.querySelectorAll(q), (n) => n.scrollWidth),
+          ),
+        ),
+      ),
+    ).toBeLessThanOrEqual(375)
+  await check()
+  await page.getByRole('link', { name: '评测看板' }).click()
+  await expect(page.locator('.g-scores')).toBeVisible()
+  await check()
+  await button(page, '关系').click()
+  await expect(page.locator('.dual-network svg.network')).toHaveCount(2)
+  await check()
+})
+
+test('多文档 · 多组错序输入下从各组指标定位到指定样本', async ({ page }) => {
+  await go(page)
+  const { reference, original } = exampleGroup
+  await load(page, [
+    { name: 'gold.json', data: JSON.stringify([{ ...reference, group_id: 'other' }, reference]) },
+    { name: 'pred.json', data: JSON.stringify([original, { ...original, sample_id: 'other' }]) },
+  ])
+  await button(page, '开始审校').click()
+  await expect(page.getByLabel('样本组')).toHaveValue('other')
+  await page.getByRole('link', { name: '评测看板' }).click()
+  await button(page, '查看各组指标').click()
+  const row = page.locator('.all-groups tbody tr').filter({ hasText: 'DEMO-01' })
+  await expect(row).toContainText('57.1%')
+  await row.locator('button').first().click()
+  await expect(page.getByLabel('样本组')).toHaveValue('DEMO-01')
+  await expect(page.locator('.cluster-item')).toHaveCount(1)
+  await expect(page.locator('.cluster-item.active')).toContainText('疑似同名误合并')
 })

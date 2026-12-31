@@ -5,6 +5,7 @@ import { evaluate } from '../src/core/metrics'
 import { graph } from '../src/core/relations'
 import { resolve, revise, basis } from '../src/core/resolve'
 import { jsonl } from '../src/core/export'
+import { template } from '../src/core/presets'
 import { preview, readDataset } from '../src/core/import'
 import { type Case, type Sample, blank, type Pair } from '../src/core/types'
 
@@ -19,7 +20,9 @@ const source = row.versions[0]!
 const metrics = evaluate(cases, pair)
 async function load(obj: unknown) {
   const file = new File([JSON.stringify(obj)], 'input.jsonl')
-  const { map } = await preview(file)
+  const { map: inferred, base, keys } = await preview(file)
+  // Explicit single-document KG mode remains available for legacy grouped records.
+  const map = inferred.preset === 'group' ? template('kg', base, keys) : inferred
   const data = await readDataset([file], [map])
   return { map, data, s: data.rows[0] }
 }

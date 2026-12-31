@@ -1,6 +1,16 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ChartColumn, Download, ScanSearch, Keyboard, PanelsTopLeft, ShieldCheck, Upload } from 'lucide-react'
+import { GroupWorkspace } from './ui/GroupWorkspace'
+import {
+  Layers,
+  ChartColumn,
+  Download,
+  ScanSearch,
+  Keyboard,
+  PanelsTopLeft,
+  ShieldCheck,
+  Upload,
+} from 'lucide-react'
 import { defaults, idle } from './core/audit'
 import { AuditDialog } from './ui/Audit'
 import { rpc } from './client'
@@ -133,16 +143,22 @@ function App() {
   function go(step: number) {
     enqueue(() => show({ step }))
   }
-  function persist(id: string, r: Review) {
+  // Show pending work at the time of the keystroke, including writes still waiting
+  // behind a refresh. A completed older transaction cannot mark a newer draft saved.
+  function enqueueWrite(task: () => Promise<void>) {
     const n = ++saveNo.current
     setSaving(true)
-    return rpc('save', { id, review: r })
-      .then((ok) => {
-        if (!ok) setView((v) => v && { ...v, persistent: false })
-      })
-      .finally(() => {
+    enqueue(async () => {
+      try {
+        await task()
+      } finally {
         if (saveNo.current === n) setSaving(false)
-      })
+      }
+    })
+  }
+  async function persist(id: string, r: Review) {
+    const ok = await rpc('save', { id, review: r })
+    if (!ok) setView((v) => v && { ...v, persistent: false })
   }
   function toggleEdit() {
     if (!latest.current?.current) return
@@ -151,7 +167,7 @@ function App() {
   }
   function saveGold(version?: Version) {
     const id = latest.current?.current?.row.id
-    enqueue(async () => {
+    enqueueWrite(async () => {
       const v = latest.current
       if (!v || !id || id !== v.current?.row.id) return
       await persist(id, resolve(v.review, version))
@@ -159,7 +175,7 @@ function App() {
     })
   }
   function decide(decision: Decision) {
-    enqueue(async () => {
+    enqueueWrite(async () => {
       const v = latest.current
       if (!v?.current || (decision === 'B' && info?.names.length === 1)) return
       if ((editing || v.review.resolved) && (decision === 'A' || decision === 'B')) return
@@ -176,7 +192,7 @@ function App() {
     const id = v.current.row.id
     setNote(text)
     drafts.current.set(id, text)
-    enqueue(async () => {
+    enqueueWrite(async () => {
       // Merge with the committed decision, even if a keystroke arrived during its IDB write.
       const current = latest.current
       if (current?.current?.row.id !== id) return
@@ -215,6 +231,7 @@ function App() {
         e.metaKey ||
         modal ||
         drawer ||
+        info?.groups ||
         !view ||
         (e.target as Element)?.closest?.('input:not([type=checkbox]),select,textarea,[contenteditable]')
       )
@@ -283,32 +300,51 @@ function App() {
           </a>
         </nav>
         <div className="top-actions ml-auto flex items-center">
+          {info.demo && (
+            <button
+              className="btn demo-mode"
+              onClick={() => enqueue(async () => finish(await rpc('switch', info.groups ? 'demo' : 'group')))}
+            >
+              <Layers size={16} />
+              {info.groups ? '单文档示例' : '多文档示例'}
+            </button>
+          )}
           <span
             className="privacy"
-            title={config.enabled ? '模型请求仅在手动预审时发送' : 'AI 关闭，数据仅在当前浏览器内处理'}
+            title={
+              !info.groups && config.enabled
+                ? '模型请求仅在手动预审时发送'
+                : 'AI 关闭，数据仅在当前浏览器内处理'
+            }
           >
             <ShieldCheck size={16} />
-            {config.enabled ? 'AI 已启用' : '本地运行'}
+            {!info.groups && config.enabled ? 'AI 已启用' : '本地运行'}
           </span>
-          <button
-            className={'btn audit-open ' + (progress.running || config.enabled ? 'lit' : '')}
-            aria-label="AI 预审"
-            title={progress.message || 'AI 预审设置'}
-            onClick={() => setModal('ai')}
-          >
-            <ScanSearch size={16} />
-            <span>
-              {progress.running ? progress.completed + progress.failed + ' / ' + progress.total : 'AI 预审'}
-            </span>
-          </button>
-          <button
-            className="icon help"
-            title="键盘快捷键 (?)"
-            aria-label="键盘快捷键"
-            onClick={() => setModal('help')}
-          >
-            <Keyboard size={20} />
-          </button>
+          {!info.groups && (
+            <>
+              <button
+                className={'btn audit-open ' + (progress.running || config.enabled ? 'lit' : '')}
+                aria-label="AI 预审"
+                title={progress.message || 'AI 预审设置'}
+                onClick={() => setModal('ai')}
+              >
+                <ScanSearch size={16} />
+                <span>
+                  {progress.running
+                    ? progress.completed + progress.failed + ' / ' + progress.total
+                    : 'AI 预审'}
+                </span>
+              </button>
+              <button
+                className="icon help"
+                title="键盘快捷键 (?)"
+                aria-label="键盘快捷键"
+                onClick={() => setModal('help')}
+              >
+                <Keyboard size={20} />
+              </button>
+            </>
+          )}
           <button className="btn" aria-label="导入数据" onClick={startImport}>
             <Upload size={16} />
             <span>导入数据</span>
@@ -319,7 +355,17 @@ function App() {
           </button>
         </div>
       </header>
-      {metrics ? (
+      {info.groups ? (
+        <GroupWorkspace
+          key={info.project}
+          info={info}
+          metrics={metrics}
+          review={review}
+          exportOpen={modal === 'export'}
+          close={close}
+          modal={!!modal}
+        />
+      ) : metrics ? (
         <Metrics info={info} change={change} />
       ) : (
         <div className="workspace">
@@ -363,7 +409,7 @@ function App() {
         </div>
       )}
       {modal === 'import' && <ImportDialog info={info} finish={finish} close={close} drop={drop} />}
-      {modal === 'export' && <ExportDialog close={close} info={info} />}
+      {!info.groups && modal === 'export' && <ExportDialog close={close} info={info} />}
       {modal === 'ai' && (
         <AuditDialog
           config={config}
