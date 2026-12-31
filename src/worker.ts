@@ -9,6 +9,7 @@ import { BatchSession } from './core/batchSession'
 import { readBatches } from './core/batchImport'
 import { indexGroup } from './core/groups'
 import { clusterMetrics } from './core/clusterMetrics'
+import { dualDemo } from './core/dualDemo'
 import { batchDemo } from './core/batchDemo'
 import { demo } from './core/demo'
 import { preview, readDataset } from './core/import'
@@ -96,7 +97,15 @@ async function restore(): Promise<Dataset | undefined> {
 async function activate(s: Source, requested?: Pair): Promise<Info> {
   stopAudit()
   const p =
-    s === 'demo' ? 'demo-v1' : s === 'group' ? 'group-demo-v1' : s === 'batch' ? 'batch-demo-v3' : recent!.key
+    s === 'demo'
+      ? 'demo-v1'
+      : s === 'group'
+        ? 'group-demo-v1'
+        : s === 'batch'
+          ? 'batch-demo-v3'
+          : s === 'dual'
+            ? 'dual-demo-v3'
+            : recent!.key
   const dataset =
     p === project
       ? data
@@ -106,7 +115,9 @@ async function activate(s: Source, requested?: Pair): Promise<Info> {
           ? groupDemo()
           : s === 'batch'
             ? batchDemo()
-            : await restore()
+            : s === 'dual'
+              ? dualDemo()
+              : await restore()
   if (!dataset) throw Error('本地数据不可用，请重新导入')
   const selected: Pair = requested ?? (await get(p + '-pair')) ?? [0, dataset.names.length > 1 ? 1 : -1]
   const k = p + ':' + selected.join(':')
@@ -241,7 +252,15 @@ async function handle({ id, cmd, arg }: Message) {
       }
       const last = await get('source')
       return activate(
-        last === 'batch' ? 'batch' : last === 'group' ? 'group' : recent && last === 'file' ? 'file' : 'demo',
+        last === 'dual'
+          ? 'dual'
+          : last === 'batch'
+            ? 'batch'
+            : last === 'group'
+              ? 'group'
+              : recent && last === 'file'
+                ? 'file'
+                : 'demo',
       )
     }
     case 'peek':

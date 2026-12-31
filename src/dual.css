@@ -1,0 +1,401 @@
+.dual-scroll {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+}
+.adjudication,
+.agreement-report {
+  padding: 20px 26px 38px;
+  margin: auto;
+  max-width: 1380px;
+}
+.dual-title {
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+.dual-title > svg,
+.dual-title .mono,
+.decision-unit header .mono {
+  color: var(--accent);
+}
+.dual-title h2,
+.agreement-report h2 {
+  font-size: 18px;
+}
+.dual-title button,
+.dual-extras > .g-row button.g-row,
+.decision-unit header span:last-child,
+.decision-col > .g-row span,
+.agreement-report header label {
+  margin-left: auto;
+}
+.dual-title .btn,
+.decision-unit .btn,
+.dual-extras .btn {
+  height: 31px;
+  font-size: 12px;
+}
+.agreement-scores {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.agreement-scores > div {
+  display: flex;
+  flex-direction: column;
+  padding: 13px 16px;
+  gap: 4px;
+  border: 1px solid var(--line);
+  background: #161b23;
+  border-radius: 9px;
+}
+.agreement-scores b {
+  font-size: 24px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+  color: #eff6ff;
+}
+.agreement-scores span,
+.dual-notes small,
+.decision-unit header small,
+.decision-col > .g-row span,
+.decision-quote .mono,
+.dual-extras p,
+.agreement-report p,
+.cause-diff p,
+.agreement-table th {
+  color: var(--muted);
+  font-size: 12px;
+}
+.agreement-scores small {
+  color: #9fabbf;
+  font-size: 11px;
+}
+.dual-notes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 13px 0;
+}
+.dual-notes > div {
+  padding: 10px 14px;
+  border-left: 2px solid #77acff;
+  background: #18202b;
+  border-radius: 0 6px 6px 0;
+}
+.dual-notes b {
+  font-size: 12px;
+  margin-right: 6px;
+  color: #91c0ff;
+}
+.dual-notes > div + div {
+  background: #1d1e2e;
+  border-color: #b39aff;
+}
+.dual-notes > div + div b {
+  color: #c7b3ff;
+}
+.dual-notes small {
+  margin-left: 10px;
+}
+.dual-notes p {
+  white-space: pre-wrap;
+  color: #c5ccdb;
+  margin-top: 5px;
+}
+.decision-unit,
+.dual-extras {
+  background: #161a22;
+  border: 1px solid #2b3340;
+  border-radius: 10px;
+  margin: 14px 0;
+  overflow: hidden;
+}
+.decision-unit header {
+  padding: 12px 16px;
+  gap: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.decision-unit header h3,
+.dual-extras h3,
+.agreement-report h3 {
+  font-size: 14px;
+  font-weight: 600;
+}
+.decision-unit header span:last-child {
+  font-size: 12px;
+}
+.decision-columns {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.decision-col {
+  padding: 14px 16px;
+  border-left: 1px solid var(--line);
+}
+.decision-col:first-child {
+  background: #13171e;
+  border: 0;
+}
+.decision-col > .g-row {
+  color: #a6b2c5;
+  font-size: 12px;
+}
+.decision-col:nth-child(2) > .g-row {
+  color: #88baff;
+}
+.decision-col:nth-child(3) > .g-row {
+  color: #b79bff;
+}
+.decision-nodes > div {
+  margin-top: 10px;
+}
+.decision-nodes b {
+  font-size: 13px;
+  font-weight: 500;
+  margin-left: 3px;
+}
+.decision-nodes .mono {
+  color: #aab9d2;
+  font-size: 12px;
+}
+.decision-nodes p {
+  color: #a2adbf;
+  font-size: 12px;
+  line-height: 1.7;
+  margin-top: 3px;
+}
+.decision-links {
+  padding-top: 8px;
+  margin-top: 12px;
+  border-top: 1px dashed #313642;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.decision-links div {
+  display: inline-flex;
+  gap: 5px;
+  font-size: 11px;
+  padding: 3px 6px;
+  border-radius: 4px;
+  background: #222937;
+  color: #aebdd2;
+}
+.decision-links .changed,
+.decision-links i {
+  color: #5ce6ba;
+  font-style: normal;
+}
+.decision-unit footer {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding: 9px 16px;
+  border-top: 1px solid var(--line);
+}
+.decision-unit footer details[open] {
+  flex-basis: 100%;
+}
+.decision-unit footer > .g-row {
+  margin-left: auto;
+}
+.adjudication summary {
+  color: #a7b6cc;
+  font-size: 12px;
+  cursor: pointer;
+  line-height: 30px;
+}
+.decision-quote {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  margin: 6px 0;
+  line-height: 1.8;
+}
+.decision-quote mark {
+  color: #72eaca;
+  background: #203b39;
+  border-radius: 3px;
+  padding: 1px 3px;
+}
+.decision-quote .mono {
+  flex-shrink: 0;
+  max-width: 25%;
+}
+.no-dispute {
+  padding: 20px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.no-dispute svg {
+  color: var(--accent);
+}
+.dual-extras {
+  padding: 14px 16px;
+}
+.dual-extras .g-row {
+  flex-wrap: wrap;
+}
+.dual-extras .whole-decision,
+.retarget {
+  margin-block: 10px;
+}
+.dual-extras p,
+.agreement-report p {
+  line-height: 1.8;
+}
+.retarget .g-row {
+  margin-top: 8px;
+}
+.retarget .select-wrap {
+  min-width: 0;
+  max-width: 100%;
+}
+.agreement-report > p {
+  margin: 6px 0 20px;
+}
+.agreement-basis {
+  padding: 15px 0 24px;
+}
+.agreement-table {
+  overflow: auto;
+  margin-top: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.agreement-table table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.agreement-table td,
+.agreement-table th {
+  padding: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.agreement-table th {
+  font-weight: 500;
+}
+.agreement-table td:first-child,
+.agreement-table th:first-child {
+  text-align: left;
+}
+.agreement-table tr.active,
+.agreement-table tbody tr:hover {
+  cursor: pointer;
+  background: #1a2c2c;
+}
+@media (max-width: 980px) {
+  .adjudication,
+  .agreement-report {
+    padding: 16px;
+  }
+  .dual-work .group-nav {
+    gap: 8px;
+  }
+  .dual-work .group-name {
+    display: none;
+  }
+  .agreement-scores > div {
+    padding: 11px;
+  }
+  .decision-col {
+    padding: 12px;
+  }
+}
+@media (max-width: 750px) {
+  .dual-work .group-nav {
+    gap: 4px;
+  }
+  .dual-work .group-tabs button {
+    padding: 6px;
+  }
+  .agreement-scores {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .dual-title {
+    gap: 6px;
+  }
+  .dual-title h2 {
+    font-size: 15px;
+  }
+  .dual-title .btn {
+    padding-inline: 8px;
+  }
+  .decision-columns {
+    grid-template-columns: 1fr;
+  }
+  .decision-col {
+    border-top: 1px solid var(--line);
+    border-left: 0;
+  }
+  .dual-notes {
+    gap: 7px;
+  }
+  .dual-notes > div {
+    padding: 8px;
+  }
+  .dual-notes small {
+    display: none;
+  }
+  .decision-unit header,
+  .decision-unit footer {
+    padding: 9px 12px;
+    gap: 8px;
+  }
+  .decision-unit .btn {
+    padding: 6px;
+  }
+  .decision-unit .btn svg {
+    display: none;
+  }
+  .dual-work .group-tabs svg {
+    display: none;
+  }
+}
+@media (max-width: 480px) {
+  .adjudication,
+  .agreement-report {
+    padding: 12px 10px;
+  }
+  .dual-title > svg {
+    display: none;
+  }
+  .dual-title > .muted {
+    display: none;
+  }
+  .dual-work .group-tabs button {
+    font-size: 12px;
+    padding-inline: 4px;
+  }
+  .dual-work .g-commands {
+    gap: 1px;
+  }
+  .dual-work .group-picker .select-wrap {
+    width: 75px;
+  }
+  .dual-work .g-commands span {
+    display: none;
+  }
+  .dual-work .group-tabs {
+    padding: 2px;
+  }
+  .dual-work .group-nav {
+    padding-inline: 6px;
+  }
+  .dual-work .group-actions .btn {
+    padding-inline: 6px;
+  }
+  .agreement-scores b {
+    font-size: 21px;
+  }
+}

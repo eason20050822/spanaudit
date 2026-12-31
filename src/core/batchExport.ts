@@ -1,12 +1,12 @@
 import { strToU8, zipSync } from 'fflate'
 import { causes, progress, statusText, type BatchRow } from './batch'
-import type { GroupEdit } from './groupEdit'
+import type { Revision } from './groupEdit'
 import type { Raw } from './groups'
 
 export interface ExportItem {
   row: BatchRow
   graph: Raw
-  edits: GroupEdit[]
+  edits: Revision[]
 }
 export const numberText = (v?: number | null) => (v == null ? '—' : v.toFixed(4))
 export const mdCell = (v: string) =>

@@ -107,6 +107,9 @@ export function useGroupQueue(
     change,
     markActive,
     step,
+    replay: (command: 'undo' | 'redo') => {
+      if (current.current) void load(current.current, command)
+    },
     locate,
     error,
     setError,

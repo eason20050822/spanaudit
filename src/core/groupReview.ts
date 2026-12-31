@@ -1,3 +1,5 @@
+import { agreementPlan, type Plan } from './adjudication'
+import { decide } from './verdict'
 import { indexGroup, uniq, type Group, type GroupSource } from './groups'
 import { clusterMetrics, type ClusterMetrics } from './clusterMetrics'
 import { resolveGroup, type History } from './groupEdit'
@@ -46,10 +48,16 @@ export function warnings(g: Group, metrics?: ClusterMetrics) {
   }
   return { over: [...over], under: [...under] }
 }
-export function groupReview(source: GroupSource, history: History) {
-  const original = indexGroup(source.original)
+export function groupReview(source: GroupSource, history: History, plan?: Plan) {
+  if (source.dual) plan ??= agreementPlan(source)
+  const verdict = source.dual && plan ? decide(source.dual.a, source.dual.b, plan, history.past) : undefined
+  const original = plan?.base ?? indexGroup(source.original)
   const reference = source.reference ? indexGroup(source.reference) : undefined
-  const current = history.past.length ? indexGroup(resolveGroup(source.original, history.past)) : original
+  const current = verdict
+    ? indexGroup(verdict.result)
+    : history.past.length
+      ? indexGroup(resolveGroup(source.original, history.past))
+      : original
   const baseline = reference && clusterMetrics(reference, original)
   const metrics = reference && (current === original ? baseline : clusterMetrics(reference, current))
   const old = new Map(original.edges.map((e) => [e.id, e]))
@@ -61,6 +69,7 @@ export function groupReview(source: GroupSource, history: History) {
     .map((e) => e.id)
   return {
     original,
+    dual: plan && verdict ? { plan, state: verdict.state } : undefined,
     reference,
     current,
     baseline,

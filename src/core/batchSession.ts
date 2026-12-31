@@ -10,6 +10,10 @@ import {
   type MarkPatch,
   type QueueFilter,
 } from './batch'
+import { agreement, type Agreement } from './agreement'
+import type { Plan } from './adjudication'
+import { decide } from './verdict'
+import { agreementZip } from './agreementExport'
 import { batchZip, handoff, type ExportItem } from './batchExport'
 import { advance, emptyHistory, resolveGroup, type Command, type History } from './groupEdit'
 import { groupReview } from './groupReview'
@@ -24,10 +28,11 @@ export type StatePort = {
 interface Item {
   row: BatchRow
   source: GroupSource
+  plan?: Plan
   history: History
 }
 export type BatchAction = { ids: string[]; patch: MarkPatch } | { filter: QueueFilter }
-export type DownloadMode = 'zip' | 'review' | 'log' | 'groups'
+export type DownloadMode = 'final' | 'agreement' | 'zip' | 'review' | 'log' | 'groups'
 interface SavedQueue {
   filter: QueueFilter
   marks: Map<string, Mark>
@@ -38,6 +43,7 @@ interface SavedQueue {
 export class BatchSession {
   private items = new Map<string, Item>()
   private filter = startFilter
+  private global?: Agreement
   private constructor(
     private key: string,
     private port: StatePort,
@@ -54,7 +60,15 @@ export class BatchSession {
         history = histories[i] ?? emptyHistory(),
         mark = saved?.marks.get(sample.id) ?? emptyMark()
       const view = groupReview(source, history)
-      session.items.set(sample.id, { source, history, row: summarize(view, mark) })
+      if (view.dual && !saved?.marks.has(sample.id) && !view.dual.plan.disputed && !history.past.length)
+        mark.status = 'approved'
+      session.items.set(sample.id, { source, plan: view.dual?.plan, history, row: summarize(view, mark) })
+    }
+    const list = session.snapshot().rows
+    if (list[0].dual) {
+      session.global = agreement(list.map((row) => row.dual!.stats))
+      if (!saved && list.some((row) => row.dual!.disputed))
+        session.filter = { ...startFilter, tab: 'disputed' }
     }
     return session
   }
@@ -70,13 +84,19 @@ export class BatchSession {
     ]
   }
   snapshot(): BatchSnapshot {
-    return { rows: Array.from(this.items.values(), (i) => i.row), filter: this.filter }
+    return {
+      rows: Array.from(this.items.values(), (i) => i.row),
+      filter: this.filter,
+      agreement: this.global,
+    }
   }
   async change(action: BatchAction) {
     if ('filter' in action) this.filter = action.filter
     else {
       checkPatch(action.patch)
       const targets = action.ids.map((id) => this.find(id))
+      if (action.patch.status === 'approved' && targets.some((item) => item.row.dual?.open))
+        throw Error('仍有未裁决的单元，请先采纳簇方案或确认自定义裁决')
       for (const item of targets) item.row = { ...item.row, mark: { ...item.row.mark, ...action.patch } }
     }
     await this.port.write([this.state()])
@@ -85,7 +105,7 @@ export class BatchSession {
   async visit(id: string, command?: Command) {
     const item = this.find(id)
     const history = command ? advance(item.history, command) : item.history
-    const view = groupReview(item.source, history)
+    const view = groupReview(item.source, history, item.plan)
     const writes: [string, unknown][] = [[this.key + '-pos', id]]
     if (history !== item.history) {
       const mark = afterChange(item.row.mark, history, item.history)
@@ -97,14 +117,25 @@ export class BatchSession {
     return { ...view, row: item.row, persistent: this.port.persistent() }
   }
   entries(id?: string): ExportItem[] {
-    return (id ? [this.find(id)] : Array.from(this.items.values())).map(({ row, source, history }) => ({
+    return (id ? [this.find(id)] : Array.from(this.items.values())).map(({ row, source, history, plan }) => ({
       row,
-      graph: resolveGroup(source.original, history.past),
+      graph:
+        source.dual && plan
+          ? decide(source.dual.a, source.dual.b, plan, history.past).result
+          : resolveGroup(source.original, history.past),
       edits: history.past,
     }))
   }
   export(format: DownloadMode, id?: string) {
+    if (this.global && format !== 'agreement' && format !== 'final' && format !== 'log')
+      throw Error('请使用双审一致性报告或最终金标导出')
     const items = this.entries(id)
+    if (format === 'final' || format === 'agreement') {
+      if (id || !this.global) throw Error('请在双人裁决中导出整批结果')
+      if (format === 'agreement') return agreementZip(items, this.global)
+      if (items.some((i) => i.row.mark.status !== 'approved' || i.row.dual!.open))
+        throw Error('仍有待裁决或存疑的组，不能导出最终金标')
+    }
     if (format === 'zip') return batchZip(items)
     const values = items.map((i) => (format === 'log' ? { id: i.row.id, edits: i.edits } : i.graph))
     return new Blob(

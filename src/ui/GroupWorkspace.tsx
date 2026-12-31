@@ -10,6 +10,7 @@ import {
   List,
   Keyboard,
   CheckCheck,
+  Scale,
   Flag,
   MessageSquare,
   Package,
@@ -18,6 +19,8 @@ import {
   Redo2,
   Undo2,
 } from 'lucide-react'
+import { Adjudication } from './Adjudication'
+import { AgreementDashboard } from './AgreementDashboard'
 import { BatchQueue, MarkDialog } from './BatchQueue'
 import { useGroupQueue } from './useGroupQueue'
 import { ignoreShortcut, statusText, causes, startFilter } from '../core/batch'
@@ -31,7 +34,7 @@ import { GroupMetrics } from './GroupMetrics'
 import { saveDownload } from './graphExport'
 
 export type VersionKey = 'current' | 'reference' | 'original'
-export type Inspect = { kind: 'over' | 'under' | 'edge'; id: string; baseline: boolean }
+export type Inspect = { kind: 'over' | 'under' | 'edge' | 'decision'; id: string; baseline: boolean }
 type Props = {
   info: Info
   metrics: boolean
@@ -42,6 +45,8 @@ type Props = {
 }
 export function GroupWorkspace({ info, metrics, review, exportOpen, close, modal }: Props) {
   const ids = info.groups!
+  const dual = !!info.batch?.agreement
+  const [judging, setJudging] = useState(dual)
   const [inspect, setInspect] = useState<Inspect>()
   const [graph, setGraph] = useState(false)
   const [version, setVersion] = useState<VersionKey>('current')
@@ -56,6 +61,7 @@ export function GroupWorkspace({ info, metrics, review, exportOpen, close, modal
     change,
     markActive,
     step,
+    replay,
     locate,
     error,
     setError,
@@ -65,14 +71,17 @@ export function GroupWorkspace({ info, metrics, review, exportOpen, close, modal
   } = useGroupQueue(info, (result, command, target) => {
     setInspect(undefined)
     if (target) jump(target, !!result.history.past.length)
-    else if (!command) setVersion('current')
+    else if (!command) {
+      setVersion('current')
+      if (result.dual && !graph) setJudging(true)
+    }
   })
   const busy = loading || downloading
   const id = data?.current.id ?? ''
   const row = snapshot.rows.find((r) => r.id === id)
   const index = visible.findIndex((r) => r.id === id)
   const history = data?.history
-  const editable = !metrics && (graph || version === 'current')
+  const editable = !metrics && (judging || graph || version === 'current')
   const [compact, setCompact] = useState(window.innerWidth < 1320)
   useLayoutEffect(() => {
     const media = window.matchMedia('(max-width:1319px)')
@@ -84,7 +93,15 @@ export function GroupWorkspace({ info, metrics, review, exportOpen, close, modal
     return () => media.removeEventListener('change', resize)
   }, [])
   const shade = showQueue && compact
+  function showChoices() {
+    setJudging(true)
+    setGraph(false)
+    setVersion('current')
+    setInspect(undefined)
+    review()
+  }
   function showClusters() {
+    setJudging(false)
     setGraph(false)
     setInspect(undefined)
     setVersion('current')
@@ -107,8 +124,7 @@ export function GroupWorkspace({ info, metrics, review, exportOpen, close, modal
         if ((k === 'z' || k === 'y') && editable) {
           e.preventDefault()
           const redo = k === 'y' || e.shiftKey
-          if (!busy && (redo ? history?.future.length : history?.past.length))
-            void load(id, redo ? 'redo' : 'undo')
+          if (!downloading && !shade && index >= 0) replay(redo ? 'redo' : 'undo')
         }
         return
       }
@@ -134,6 +150,7 @@ export function GroupWorkspace({ info, metrics, review, exportOpen, close, modal
     return () => window.removeEventListener('keydown', shortcut)
   })
   function jump(to: Inspect, changed = !!history?.past.length) {
+    setJudging(to.kind === 'decision')
     setInspect(to)
     setGraph(to.kind === 'edge')
     setVersion(to.baseline && changed ? 'original' : 'current')
@@ -149,6 +166,8 @@ export function GroupWorkspace({ info, metrics, review, exportOpen, close, modal
         groups: all ? '全部样本组.json' : '清洗后图谱.json',
         review: 'review.json',
         zip: 'SpanAudit-review.zip',
+        final: 'Adjudicated Gold.json',
+        agreement: '双审一致性报告.zip',
       }[mode]
       saveDownload(blob, name)
       close()
@@ -167,8 +186,9 @@ export function GroupWorkspace({ info, metrics, review, exportOpen, close, modal
     )
   const g = data.current
   const changed = !!history?.past.length
+  const pending = snapshot.rows.filter((r) => r.mark.status !== 'approved' || r.dual?.open).length
   return (
-    <section className="group-work">
+    <section className={'group-work ' + (dual ? 'dual-work' : '')}>
       <div className="group-nav">
         <button
           className={'btn queue-toggle ' + (showQueue ? 'lit' : '')}
@@ -181,7 +201,9 @@ export function GroupWorkspace({ info, metrics, review, exportOpen, close, modal
           <span>队列</span>
         </button>
         <div className="group-name">
-          <div className="g-kicker">多文档图谱　/　{ids.length} 组</div>
+          <div className="g-kicker">
+            {dual ? '双人裁决' : '多文档图谱'}　/　{ids.length} 组
+          </div>
           <h1 title={info.name}>{info.name}</h1>
         </div>
         <div className="g-row group-picker">
@@ -211,27 +233,19 @@ export function GroupWorkspace({ info, metrics, review, exportOpen, close, modal
             <ChevronRight size={17} />
           </button>
         </div>
+
         <div className="g-row group-tabs">
-          <button
-            className={!graph && !metrics ? 'on' : ''}
-            onClick={() => {
-              setGraph(false)
-              setInspect(undefined)
-              setVersion('current')
-              review()
-            }}
-          >
+          {dual && (
+            <button className={!metrics && !graph && judging ? 'on' : ''} onClick={showChoices}>
+              <Scale size={16} />
+              裁决
+            </button>
+          )}
+          <button className={!graph && !judging && !metrics ? 'on' : ''} onClick={showClusters}>
             <Files size={16} />
             实体簇
           </button>
-          <button
-            className={graph && !metrics ? 'on' : ''}
-            onClick={() => {
-              setGraph(true)
-              setInspect(undefined)
-              review()
-            }}
-          >
+          <button className={graph && !metrics ? 'on' : ''} onClick={showGraph}>
             <Network size={16} />
             关系
           </button>
@@ -307,6 +321,15 @@ export function GroupWorkspace({ info, metrics, review, exportOpen, close, modal
                 查看全部组
               </button>
             </div>
+          ) : metrics && dual ? (
+            <AgreementDashboard
+              snapshot={snapshot}
+              id={id}
+              select={(i) => {
+                locate(i, { kind: 'decision', id: i, baseline: false })
+                if (shade) setQueue(false)
+              }}
+            />
           ) : metrics ? (
             <GroupMetrics
               key={g.id}
@@ -318,6 +341,16 @@ export function GroupWorkspace({ info, metrics, review, exportOpen, close, modal
             />
           ) : graph ? (
             <GroupGraph key={g.id} data={data} initial={inspect} names={info.names} />
+          ) : judging && row && data.dual ? (
+            <Adjudication
+              key={g.id}
+              data={data}
+              row={row}
+              apply={(command) => void load(g.id, command)}
+              edit={showClusters}
+              notes={() => setPanel('note')}
+              busy={busy}
+            />
           ) : (
             <ClusterBoard
               key={JSON.stringify([g.id, version, history?.past.length])}
@@ -341,15 +374,23 @@ export function GroupWorkspace({ info, metrics, review, exportOpen, close, modal
               <div className="g-row review-caption">
                 <span className={'status-badge ' + row.mark.status}>{statusText[row.mark.status]}</span>
                 {row.mark.reason && <span>{causes[row.mark.reason]}</span>}
-                {!!row.edits && <span className="accent">已精修</span>}
+                {dual ? (
+                  <span className={row.dual?.open ? 'warn' : 'accent'}>
+                    {row.dual?.open ? '待判 ' + row.dual.open + ' 项' : '裁决方案已就绪'}
+                  </span>
+                ) : (
+                  !!row.edits && <span className="accent">已精修</span>
+                )}
                 <span className="truncate muted" title={row.mark.note}>
-                  {row.mark.note || 'J / K 切组　[ / ] 切文档　G 关系'}
+                  {row.mark.note ||
+                    (dual ? 'N 意见　J / K 切组　G 关系' : 'J / K 切组　[ / ] 切文档　G 关系')}
                 </span>
               </div>
               <div className="g-row">
                 <button className="btn" disabled={busy} onClick={() => setPanel('note')}>
                   <MessageSquare size={15} />
-                  意见<kbd>N</kbd>
+                  {dual ? '裁决意见' : '意见'}
+                  <kbd>N</kbd>
                 </button>
                 <button
                   className={'btn ' + (row.mark.status === 'flagged' ? 'hold' : '')}
@@ -361,11 +402,12 @@ export function GroupWorkspace({ info, metrics, review, exportOpen, close, modal
                 </button>
                 <button
                   className="btn primary"
-                  disabled={busy}
+                  disabled={busy || !!row.dual?.open}
                   onClick={() => change([id], { status: 'approved' })}
                 >
                   <CheckCheck size={15} />
-                  本组通过<kbd>A</kbd>
+                  {dual ? '确认裁决' : '本组通过'}
+                  <kbd>A</kbd>
                 </button>
               </div>
             </div>
@@ -376,6 +418,8 @@ export function GroupWorkspace({ info, metrics, review, exportOpen, close, modal
         <MarkDialog
           id={id}
           mark={row.mark}
+          title={dual ? '本组裁决意见' : undefined}
+          allowApprove={!row.dual?.open}
           close={() => setPanel('')}
           save={(mark) => {
             void change([id], mark)
@@ -408,52 +452,86 @@ export function GroupWorkspace({ info, metrics, review, exportOpen, close, modal
       {exportOpen && (
         <Dialog title="导出多文档图谱" onClose={close}>
           <div className="dialog-body">
-            <div className="muted">
-              {g.id} · {changed ? 'Resolved Gold' : '原图'} · {g.docs.length} 篇文档
-            </div>
-            <button className="export-card pack" disabled={busy} onClick={() => download('zip', true)}>
-              <Package />
-              <span>
-                <b>整批汇总包.zip</b>
-                <small>{ids.length} 组 · 修订 JSON、审核统计 Markdown 与 LaTeX 表</small>
-              </span>
-              <ArrowRight />
-            </button>
-            <button className="export-card" disabled={busy} onClick={() => download('review', true)}>
-              <Files />
-              <span>
-                <b>盲审修订 review.json</b>
-                <small>仅含本方图谱、结论与操作，用于双审对照</small>
-              </span>
-              <ArrowRight />
-            </button>
-            <button className="export-card" disabled={busy} onClick={() => download('groups')}>
-              <Braces />
-              <span>
-                <b>清洗后图谱.json</b>
-                <small>当前组，沿用{data.reference ? ' B 侧' : ''}原始结构与证据</small>
-              </span>
-              <ArrowRight />
-            </button>
-            {ids.length > 1 && (
-              <button className="export-card" disabled={busy} onClick={() => download('groups', true)}>
-                <Files />
-                <span>
-                  <b>全部样本组.json</b>
-                  <small>{ids.length} 组，按导入顺序输出 JSON 数组</small>
-                </span>
-                <ArrowRight />
-              </button>
+            {dual ? (
+              <>
+                <div className="muted">
+                  {ids.length} 组 · {pending ? '尚有 ' + pending + ' 组待裁决或存疑' : '全部已确认'}
+                </div>
+                <button
+                  className="export-card pack"
+                  disabled={busy}
+                  onClick={() => download('agreement', true)}
+                >
+                  <Package />
+                  <span>
+                    <b>双审一致性报告.zip</b>
+                    <small>Markdown、LaTeX 三线表与裁决记录 JSON</small>
+                  </span>
+                  <ArrowRight />
+                </button>
+                <button
+                  className="export-card"
+                  disabled={busy || !!pending}
+                  onClick={() => download('final', true)}
+                >
+                  <Braces />
+                  <span>
+                    <b>Adjudicated Gold.json</b>
+                    <small>{pending ? '请先确认所有组的裁决' : '按原图顺序输出全部最终图谱'}</small>
+                  </span>
+                  <ArrowRight />
+                </button>
+              </>
+            ) : (
+              <>
+                <div className="muted">
+                  {g.id} · {changed ? 'Resolved Gold' : '原图'} · {g.docs.length} 篇文档
+                </div>
+                <button className="export-card pack" disabled={busy} onClick={() => download('zip', true)}>
+                  <Package />
+                  <span>
+                    <b>整批汇总包.zip</b>
+                    <small>{ids.length} 组 · 修订 JSON、审核统计 Markdown 与 LaTeX 表</small>
+                  </span>
+                  <ArrowRight />
+                </button>
+                <button className="export-card" disabled={busy} onClick={() => download('review', true)}>
+                  <Files />
+                  <span>
+                    <b>盲审修订 review.json</b>
+                    <small>仅含本方图谱、结论与操作，用于双审对照</small>
+                  </span>
+                  <ArrowRight />
+                </button>
+                <button className="export-card" disabled={busy} onClick={() => download('groups')}>
+                  <Braces />
+                  <span>
+                    <b>清洗后图谱.json</b>
+                    <small>当前组，沿用{data.reference ? ' B 侧' : ''}原始结构与证据</small>
+                  </span>
+                  <ArrowRight />
+                </button>
+                {ids.length > 1 && (
+                  <button className="export-card" disabled={busy} onClick={() => download('groups', true)}>
+                    <Files />
+                    <span>
+                      <b>全部样本组.json</b>
+                      <small>{ids.length} 组，按导入顺序输出 JSON 数组</small>
+                    </span>
+                    <ArrowRight />
+                  </button>
+                )}
+                <button className="export-card" disabled={busy} onClick={() => download('log')}>
+                  <History />
+                  <span>
+                    <b>拆合记录.json</b>
+                    <small>当前组的操作、冲突标签与人工确认</small>
+                  </span>
+                  <ArrowRight />
+                </button>
+                <p>仅导出已提交的拆合。勾选提及或填写名称后，请先提交再导出。</p>
+              </>
             )}
-            <button className="export-card" disabled={busy} onClick={() => download('log')}>
-              <History />
-              <span>
-                <b>拆合记录.json</b>
-                <small>当前组的操作、冲突标签与人工确认</small>
-              </span>
-              <ArrowRight />
-            </button>
-            <p>仅导出已提交的拆合。勾选提及或填写名称后，请先提交再导出。</p>
           </div>
         </Dialog>
       )}

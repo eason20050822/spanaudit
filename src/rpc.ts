@@ -6,7 +6,7 @@ import type { Filter, Pair, Metrics, Case, Review } from './core/types'
 import type { Mapping, Preview } from './core/import'
 import type { summary } from './core/query'
 
-export type Source = 'demo' | 'file' | 'group' | 'batch'
+export type Source = 'demo' | 'file' | 'group' | 'batch' | 'dual'
 export interface Info {
   groups?: string[]
   batch?: BatchSnapshot

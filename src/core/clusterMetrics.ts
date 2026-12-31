@@ -3,7 +3,7 @@ type Pair = [Mention, Mention]
 const key = (...xs: unknown[]) => JSON.stringify(xs)
 const span = (m: Mention) => key(m.doc, m.start, m.end)
 const local = (m: Mention) => key(m.doc, m.id)
-function align(a: Group, b: Group) {
+export function alignMentions(a: Group, b: Group) {
   const result: Pair[] = []
   const usedA = new Set<Mention>(),
     usedB = new Set<Mention>()
@@ -150,7 +150,7 @@ function alignRelations(a: Group, b: Group, pairs: Pair[], cells: Map<string, nu
 // A is the reference. B³ is mention-weighted, with both partitions restricted to the shared mentions.
 // Sum intersections rather than enumerating a quadratic list of co-clustered pairs.
 export function clusterMetrics(a: Group, b: Group) {
-  const pairs = align(a, b)
+  const pairs = alignMentions(a, b)
   const n = pairs.length
   const gold = counts(pairs.map(([m]) => m.entity))
   const pred = counts(pairs.map(([, m]) => m.entity))

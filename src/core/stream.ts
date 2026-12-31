@@ -41,7 +41,7 @@ async function* lines(chunks: AsyncIterable<string>) {
 }
 
 // Split only at the root array's delimiters, preserving escapes and state across chunks.
-export async function* jsonValues(chunks: AsyncIterable<string>) {
+export async function* jsonValues(chunks: AsyncIterable<string>, keepReviews = false) {
   let mode: 'start' | 'array' | 'object' | 'done' = 'start'
   let quoted = false,
     escaped = false,
@@ -102,7 +102,8 @@ export async function* jsonValues(chunks: AsyncIterable<string>) {
   if (mode === 'object') {
     const obj = JSON.parse(buffer)
     const rows = obj.data ?? obj.records ?? obj.samples ?? obj.items ?? obj.groups
-    if (Array.isArray(rows) && !obj.text) yield* rows
+    if (keepReviews && Array.isArray(obj.groups) && Array.isArray(obj.reviews)) yield obj
+    else if (Array.isArray(rows) && !obj.text) yield* rows
     else yield obj
   } else if (mode !== 'done') throw Error('JSON 数组不完整')
 }
@@ -166,11 +167,20 @@ export async function* csvValues(chunks: AsyncIterable<string>) {
   }
 }
 
-export async function* records(file: File, progress: (n: number) => void = () => {}): AsyncGenerator<Raw> {
+export async function* records(
+  file: File,
+  progress: (n: number) => void = () => {},
+  keepReviews = false,
+): AsyncGenerator<Raw> {
   const chunks = decode(file, progress)
   const ext = file.name.split('.').pop()?.toLowerCase()
   if (!['jsonl', 'csv', 'json'].includes(ext || '')) throw Error('请选择 .jsonl、.json 或 .csv 文件')
-  const parser = ext === 'csv' ? csvValues : ext === 'json' ? jsonValues : lines
+  const parser =
+    ext === 'csv'
+      ? csvValues
+      : ext === 'json'
+        ? (c: AsyncIterable<string>) => jsonValues(c, keepReviews)
+        : lines
   let n = 0
   for await (const record of parser(chunks)) {
     n++

@@ -12,6 +12,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:clusters": "vitest run tests/groups.test.ts --coverage --coverage.include=src/core/clusterMetrics.ts --coverage.reporter=text --coverage.thresholds.100",
+    "test:agreement": "vitest run tests/dual.test.ts --coverage --coverage.include=src/core/agreement.ts --coverage.include=src/core/adjudication.ts --coverage.reporter=text --coverage.thresholds.100",
     "e2e": "playwright test"
   },
   "dependencies": {

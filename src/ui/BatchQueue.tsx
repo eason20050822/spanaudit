@@ -53,7 +53,7 @@ export function BatchQueue({ snapshot, visible, current, busy, filter, pick, cha
     <aside className="batch-queue" aria-label="批量组队列">
       <header>
         <div className="g-row">
-          <h2>组队列</h2>
+          <h2>{snapshot.agreement ? '争议裁决' : '组队列'}</h2>
           <span className="g-count">{total}</span>
           <button className="icon" aria-label="收起队列" onClick={close}>
             <X size={16} />
@@ -97,11 +97,13 @@ export function BatchQueue({ snapshot, visible, current, busy, filter, pick, cha
               e.target.blur()
             }}
           >
-            {Object.entries(filters).map(([k, v]) => (
-              <option key={k} value={k}>
-                {v} · {k === 'all' ? total : t[k as keyof typeof t]}
-              </option>
-            ))}
+            {Object.entries(filters)
+              .filter(([k]) => snapshot.agreement || !['disputed', 'unresolved'].includes(k))
+              .map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v} · {k === 'all' ? total : t[k as keyof typeof t]}
+                </option>
+              ))}
           </Select>
           <Select
             aria-label="组队列排序"
@@ -166,7 +168,19 @@ export function BatchQueue({ snapshot, visible, current, busy, filter, pick, cha
                   ) : null}
                 </span>
                 <strong className="mono truncate">{r.id}</strong>
-                {!!r.edits && <small className="accent">精修</small>}
+                {r.dual ? (
+                  <small className={r.dual.open ? 'warn' : 'accent'}>
+                    {r.dual.open
+                      ? '待判 ' + r.dual.open
+                      : r.dual.disputed
+                        ? r.mark.status === 'approved'
+                          ? '已裁决'
+                          : '待确认'
+                        : '共识'}
+                  </small>
+                ) : (
+                  !!r.edits && <small className="accent">精修</small>
+                )}
                 <b className={r.risk >= 50 ? 'high' : r.risk ? 'medium' : ''}>{r.risk}</b>
               </div>
               <small>
@@ -186,7 +200,12 @@ export function BatchQueue({ snapshot, visible, current, busy, filter, pick, cha
             </button>
           </div>
           <div className="g-row">
-            <button disabled={busy} onClick={() => status('approved')} className="btn" aria-label="批量通过">
+            <button
+              disabled={busy || visible.some((r) => checked.has(r.id) && !!r.dual?.open)}
+              onClick={() => status('approved')}
+              className="btn"
+              aria-label="批量通过"
+            >
               通过
             </button>
             <button disabled={busy} onClick={() => status('flagged')} className="btn" aria-label="批量存疑">
@@ -198,7 +217,13 @@ export function BatchQueue({ snapshot, visible, current, busy, filter, pick, cha
           </div>
         </div>
       )}
-      <footer>{rows[0].paired ? '误 / 漏按提及对计，错边按关系计' : '误 / 漏为疑似簇数，需人工核对'}</footer>
+      <footer>
+        {snapshot.agreement
+          ? 'A 为参照 · ' + t.disputed + ' 组争议 · ' + t.unresolved + ' 组待裁决'
+          : rows[0].paired
+            ? '误 / 漏按提及对计，错边按关系计'
+            : '误 / 漏为疑似簇数，需人工核对'}
+      </footer>
     </aside>
   )
 }
@@ -209,12 +234,14 @@ export function MarkDialog({
   save,
   close,
   title = '本组审核意见',
+  allowApprove = true,
 }: {
   id: string
   mark: Mark
   save: (v: Mark) => void
   close: () => void
   title?: string
+  allowApprove?: boolean
 }) {
   const [form, setForm] = useState(mark)
   const note = useRef<HTMLTextAreaElement>(null)
@@ -239,7 +266,7 @@ export function MarkDialog({
             onChange={(e) => setForm({ ...form, status: e.target.value as Status })}
           >
             {Object.entries(statusText).map(([k, v]) => (
-              <option key={k} value={k}>
+              <option key={k} value={k} disabled={k === 'approved' && !allowApprove}>
                 {v}
               </option>
             ))}

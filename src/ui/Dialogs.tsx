@@ -66,7 +66,7 @@ export function ImportDialog({
     }
   }
   function receive(drop: DropSelection) {
-    if (drop.folders || drop.files.length > 2) {
+    if (drop.folders || drop.files.length > 2 || drop.files.some((f) => /\.zip$/i.test(f.name))) {
       try {
         setBatch(lanesFromDrop(drop))
         setItems([])
@@ -79,7 +79,7 @@ export function ImportDialog({
   function peek(pick: File[]) {
     if (!pick.length || busy) return
     void work(async () => {
-      if (pick.length > 2) {
+      if (pick.length > 2 || pick.some((f) => /\.zip$/i.test(f.name))) {
         setBatch([pick])
         setItems([])
         return
@@ -126,6 +126,7 @@ export function ImportDialog({
       >
         {batch ? (
           <BatchImport
+            key={JSON.stringify(batch.map((l) => l.map((f) => [f.name, f.size])))}
             initial={batch}
             busy={busy}
             previous={info.previous}
@@ -141,7 +142,7 @@ export function ImportDialog({
               hidden
               type="file"
               ref={ref}
-              accept=".json,.jsonl,.csv"
+              accept=".json,.jsonl,.csv,.zip"
               multiple
               onChange={(e) => {
                 peek([...(e.target.files ?? [])])
@@ -157,7 +158,7 @@ export function ImportDialog({
                 </button>
                 <p>
                   单文档支持实体与关系标注。多文档 Group JSON
-                  保留整组文档、实体簇与证据。可导入一份原图或两份对照图。
+                  保留原文、实体簇和证据。批量入口可导入原图与两份盲审结果。
                 </p>
                 <button
                   className="btn batch-open"
@@ -181,6 +182,9 @@ export function ImportDialog({
                 <button disabled={busy} className="batch-entry" onClick={() => load('batch')}>
                   <Database size={17} />
                   批量演练 · 60 组<ArrowRight size={16} />
+                </button>
+                <button disabled={busy} className="dual-entry" onClick={() => load('dual')}>
+                  <Network size={17} /> 双人裁决演示 · 6 组<ArrowRight size={16} />
                 </button>
                 <button disabled={busy} className="project-link" onClick={() => load('demo')}>
                   <Database size={17} />

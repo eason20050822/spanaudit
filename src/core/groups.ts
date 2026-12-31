@@ -3,6 +3,7 @@ export type Raw = Record<string, unknown>
 export interface GroupSource {
   original: Raw
   reference?: Raw
+  dual?: import('./agreement').DualInput
 }
 export interface Doc {
   id: string

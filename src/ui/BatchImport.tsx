@@ -12,7 +12,7 @@ type Props = {
 }
 export function lanesFromDrop(drop: DropSelection) {
   const lanes = drop.folders ?? [drop.files]
-  if (lanes.length > 2) throw Error('单批或对照导入支持一至两个文件夹')
+  if (lanes.length > 3) throw Error('批审与双人裁决最多同时导入三个文件夹')
   return lanes
 }
 export function BatchImport({ initial, busy, back, previous, run }: Props) {
@@ -43,14 +43,19 @@ export function BatchImport({ initial, busy, back, previous, run }: Props) {
       setScanning(false)
     }
   }
-  const names = lanes.length === 1 ? ['待修原图 G0'] : ['A · 参照图 G*', 'B · 待修原图 G0']
+  const names =
+    lanes.length === 1
+      ? ['待修原图 G0']
+      : lanes.length === 3
+        ? ['原图 G0', '标注员 A', '标注员 B']
+        : ['A · 参照图 G*', 'B · 待修原图 G0']
   return (
     <div className="batch-import">
       <input
         type="file"
         hidden
         multiple
-        accept=".json,.jsonl"
+        accept=".json,.jsonl,.zip"
         aria-label="选择批量文件"
         ref={file}
         onChange={(e) => {
@@ -80,7 +85,7 @@ export function BatchImport({ initial, busy, back, previous, run }: Props) {
         <button
           disabled={disabled}
           className={lanes.length === 1 ? 'on' : ''}
-          onClick={() => setLanes([lanes.at(-1)!])}
+          onClick={() => setLanes([lanes.length === 3 ? lanes[0] : lanes.at(-1)!])}
         >
           单批审校
         </button>
@@ -91,8 +96,29 @@ export function BatchImport({ initial, busy, back, previous, run }: Props) {
         >
           双批对照
         </button>
+        <button
+          disabled={disabled}
+          className={lanes.length === 3 ? 'on' : ''}
+          onClick={() =>
+            setLanes(
+              lanes.length === 3
+                ? lanes
+                : lanes.length === 1 && lanes[0].length === 3
+                  ? lanes[0].map((f) => [f])
+                  : lanes.length === 2
+                    ? [[], lanes[0], lanes[1]]
+                    : [lanes[0], [], []],
+            )
+          }
+        >
+          双人裁决
+        </button>
       </div>
-      <p>每栏可放入多个 Group JSON、JSON 数组、JSONL 或文件夹。按组 ID 配对，文件名不参与匹配。</p>
+      <p>
+        {lanes.length === 3
+          ? '按组 ID 匹配原图和两份独立修订。A、B 可放入 review.json、整批汇总 ZIP、图谱文件或文件夹。'
+          : '每栏可放入多个 Group JSON、JSON 数组、JSONL 或文件夹。按组 ID 配对，文件名不参与匹配。'}
+      </p>
       {lanes.map((list, i) => (
         <section
           key={i}
@@ -147,10 +173,14 @@ export function BatchImport({ initial, busy, back, previous, run }: Props) {
           </div>
         </section>
       ))}
-      {lanes.length === 2 && (
-        <button className="g-row accent" disabled={disabled} onClick={() => setLanes([...lanes].reverse())}>
+      {lanes.length >= 2 && (
+        <button
+          className="g-row accent"
+          disabled={disabled}
+          onClick={() => setLanes(lanes.length === 3 ? [lanes[0], lanes[2], lanes[1]] : [...lanes].reverse())}
+        >
           <ArrowLeftRight size={14} />
-          交换两批
+          {lanes.length === 3 ? '交换 A / B' : '交换两批'}
         </button>
       )}
       {previous && <p className="warn">导入成功后将替换上次导入。请先导出需保留的审核记录。</p>}

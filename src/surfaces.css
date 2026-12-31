@@ -68,6 +68,7 @@ dialog::backdrop,
   color: var(--accent);
   padding: 13px 0 18px;
 }
+.dual-entry,
 .batch-entry,
 .group-entry,
 .project-link,
@@ -83,12 +84,14 @@ dialog::backdrop,
 .project-link:last-child {
   padding-bottom: 0;
 }
+.dual-entry:hover,
 .batch-entry:hover,
 .group-entry:hover,
 .project-link:hover,
 .export-card:hover {
   color: var(--accent);
 }
+.dual-entry svg:last-child,
 .batch-entry svg:last-child,
 .group-entry svg:last-child,
 .project-link svg:last-child,

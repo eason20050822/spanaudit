@@ -31,10 +31,15 @@ export type GroupEdit =
       confirm: Record<string, string>
     }
   | { kind: 'merge'; ids: string[] }
-export type Command = GroupEdit | 'undo' | 'redo'
+export type DecisionEdit =
+  | { kind: 'adopt'; unit: string; side: 'A' | 'B' }
+  | { kind: 'custom' }
+  | { kind: 'retarget'; edge: string; side: 'head' | 'tail'; mention: string }
+export type Revision = GroupEdit | DecisionEdit
+export type Command = Revision | 'undo' | 'redo'
 export interface History {
-  past: GroupEdit[]
-  future: GroupEdit[]
+  past: Revision[]
+  future: Revision[]
 }
 export const emptyHistory = (): History => ({ past: [], future: [] })
 export function advance(h: History, c: Command): History {
@@ -178,9 +183,12 @@ function apply(raw: Raw, edit: GroupEdit) {
   })
 }
 // Replay the local operation log on a single clone. Neither source graph is mutated.
-export function resolveGroup(original: Raw, edits: GroupEdit[]) {
+export function resolveGroup(original: Raw, edits: Revision[]) {
   if (!edits.length) return original
   const raw = structuredClone(original)
-  for (const edit of edits) apply(raw, edit)
+  for (const edit of edits) {
+    if (edit.kind !== 'merge' && edit.kind !== 'split') throw Error('该操作仅可用于双人裁决')
+    apply(raw, edit)
+  }
   return raw
 }

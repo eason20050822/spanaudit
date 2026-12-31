@@ -451,7 +451,7 @@ export function ClusterBoard({ data, version, setVersion, busy, apply, initial, 
             value={version}
             onChange={(e) => setVersion(e.target.value as VersionKey)}
           >
-            <option value="current">Resolved Gold</option>
+            <option value="current">{data.dual ? '裁决方案' : 'Resolved Gold'}</option>
             {data.reference && <option value="reference">A · 参照图</option>}
             <option value="original">{data.reference ? 'B · ' : ''}原图</option>
           </Select>
@@ -472,9 +472,15 @@ export function ClusterBoard({ data, version, setVersion, busy, apply, initial, 
             {total ? total + ' 次精修' : '尚未精修'}
             {last?.kind === 'split'
               ? ' · 拆分 ' + last.source + (last.reason ? ' · ' + reasons[last.reason] : '')
-              : last
+              : last?.kind === 'merge'
                 ? ' · 合并 ' + last.ids.join(' + ')
-                : ''}
+                : last?.kind === 'adopt'
+                  ? ' · 采纳 ' + last.side
+                  : last?.kind === 'retarget'
+                    ? ' · 调整端点 ' + last.edge
+                    : last
+                      ? ' · 已确认自定义裁决'
+                      : ''}
           </span>
           <button className="g-row" onClick={showGraph}>
             {data.moved.length} 条边已重分配 <ArrowUpRight size={14} />

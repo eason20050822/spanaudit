@@ -1,3 +1,4 @@
+import { agreement, type Agreement } from './agreement'
 import { pending, type History } from './groupEdit'
 import type { GroupReview } from './groupReview'
 
@@ -21,6 +22,8 @@ export const emptyMark = (): Mark => ({ status: 'pending', reason: '', note: '' 
 export const filters = {
   all: '全部',
   issues: '有冲突',
+  disputed: '有争议',
+  unresolved: '待裁决',
   pending: '未审',
   edited: '已精修',
   flagged: '存疑',
@@ -55,8 +58,20 @@ export interface BatchRow {
   pairwise?: number
   b3?: number
   accuracy?: number | null
+  dual?: {
+    local: Agreement
+    stats: import('./agreement').AgreementCounts
+    disputed: boolean
+    open: number
+    strategy: string
+    labelErrors: number
+  }
 }
-export type BatchSnapshot = { rows: BatchRow[]; filter: QueueFilter }
+export type BatchSnapshot = {
+  rows: BatchRow[]
+  filter: QueueFilter
+  agreement?: import('./agreement').Agreement
+}
 export type MarkPatch = Partial<Mark>
 export function checkPatch(patch: MarkPatch) {
   if (patch.status !== undefined && !Object.hasOwn(statusText, patch.status)) throw Error('无效的审核状态')
@@ -68,7 +83,8 @@ export function afterChange(mark: Mark, history: History, previous: History): Ma
   return { ...mark, status: 'pending' }
 }
 export function summarize(view: GroupReview, mark: Mark): BatchRow {
-  const { current: g, metrics: m, history, alerts } = view
+  const { current: g, history, alerts, dual } = view
+  const m = dual?.plan.metric ?? view.metrics
   const over = m?.overPairs ?? alerts.over.length,
     under = m?.underPairs ?? alerts.under.length
   const unbound = g.clusters.reduce((total, c) => total + pending(g, c).length, 0)
@@ -81,7 +97,7 @@ export function summarize(view: GroupReview, mark: Mark): BatchRow {
       18 * Math.log2(1 + over) +
         13 * Math.log2(1 + under) +
         11 * Math.log2(1 + edges) +
-        8 * Math.log2(1 + extra + unbound),
+        8 * Math.log2(1 + extra + unbound + (dual?.plan.tagDisputes.length ?? 0)),
     ),
   )
   return {
@@ -95,6 +111,16 @@ export function summarize(view: GroupReview, mark: Mark): BatchRow {
     extra,
     risk,
     paired: !!m,
+    dual: dual
+      ? {
+          local: agreement([dual.plan.stats]),
+          stats: dual.plan.stats,
+          disputed: dual.plan.disputed,
+          open: dual.state.open,
+          strategy: dual.state.strategy,
+          labelErrors: dual.plan.tagDisputes.length,
+        }
+      : undefined,
     edits: history.past.length,
     mark,
     pairwise: m?.pairwise?.f1,
@@ -103,11 +129,13 @@ export function summarize(view: GroupReview, mark: Mark): BatchRow {
   }
 }
 export function progress(rows: BatchRow[]) {
-  const totals = { approved: 0, pending: 0, flagged: 0, edited: 0, issues: 0 }
+  const totals = { approved: 0, pending: 0, flagged: 0, edited: 0, issues: 0, disputed: 0, unresolved: 0 }
   for (const row of rows) {
     totals[row.mark.status]++
     if (row.edits) totals.edited++
     if (row.risk) totals.issues++
+    if (row.dual?.disputed) totals.disputed++
+    if (row.dual && row.mark.status !== 'approved') totals.unresolved++
   }
   return totals
 }
@@ -119,6 +147,8 @@ export function visibleRows(rows: BatchRow[], filter: QueueFilter) {
       (tab === 'all' ||
         (tab === 'issues' && r.risk > 0) ||
         (tab === 'edited' && r.edits > 0) ||
+        (tab === 'disputed' && r.dual?.disputed) ||
+        (tab === 'unresolved' && r.dual && r.mark.status !== 'approved') ||
         tab === r.mark.status) &&
       (!q || r.id.toLowerCase().includes(q) || r.mark.note.toLowerCase().includes(q)),
   )
