@@ -139,6 +139,36 @@ export async function requestRisk(
   return parseRisk(content)
 }
 
+// Count decoded response bytes during transfer, including compressed and
+// chunked responses with no usable Content-Length.
+async function modelBody(res: Response) {
+  const limit = 256 * 1024
+  const oversized = () => Error('模型响应过大')
+  if (!res.ok || Number(res.headers.get('content-length')) > limit) {
+    await res.body?.cancel().catch(() => {})
+    throw res.ok ? oversized() : Error('模型接口返回 HTTP ' + res.status)
+  }
+  if (!res.body) throw Error('模型服务未返回 JSON')
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  let size = 0,
+    content = ''
+  try {
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      size += value.byteLength
+      if (size > limit) {
+        await reader.cancel().catch(() => {})
+        throw oversized()
+      }
+      content += decoder.decode(value, { stream: true })
+    }
+    return JSON.parse(content + decoder.decode())
+  } finally {
+    reader.releaseLock()
+  }
+}
 export async function postChat(
   { url, native }: { url: string; native: boolean },
   apiKey: string,
@@ -147,6 +177,9 @@ export async function postChat(
   timeout: number,
 ) {
   signal.throwIfAborted()
+  // Chromium rejects IPv6 literals in connect-src. Never silently change hosts.
+  if (url.startsWith('http://[::1]'))
+    throw Error('浏览器限制 HTTP 的 IPv6 地址写法。请确认端口后使用 localhost 访问本机服务')
   const controller = new AbortController()
   const abort = () => controller.abort()
   signal.addEventListener('abort', abort, { once: true })
@@ -164,11 +197,7 @@ export async function postChat(
       cache: 'no-store',
       referrerPolicy: 'no-referrer',
     })
-    if (!res.ok) throw Error('模型接口返回 HTTP ' + res.status)
-    if (Number(res.headers.get('content-length')) > 256 * 1024) throw Error('模型响应过大')
-    const content = await res.text()
-    if (content.length > 256 * 1024) throw Error('模型响应过大')
-    const result = JSON.parse(content)
+    const result = await modelBody(res)
     return native ? result?.message?.content : result?.choices?.[0]?.message?.content
   } catch (e) {
     if (signal.aborted) throw Error('预审已停止')

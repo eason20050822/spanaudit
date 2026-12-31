@@ -62,67 +62,6 @@ function position(nodes: Vertex[], links: Link[]) {
     )
   return positions
 }
-// Pack small connected components in separate bands. In particular, do not route the
-// closing side of a triangle through its middle vertex.
-function groupPosition(nodes: Vertex[], links: Link[]) {
-  const map = new Map(nodes.map((n) => [n.id, new Set<string>()]))
-  for (const e of links) {
-    map.get(e.head)!.add(e.tail)
-    map.get(e.tail)!.add(e.head)
-  }
-  const seen = new Set<string>(),
-    result = new Map<string, Point>()
-  const roots = nodes.map((n) => n.id).sort((a, b) => map.get(b)!.size - map.get(a)!.size)
-  const singles: string[] = []
-  let y = 0
-  for (const root of roots) {
-    if (seen.has(root)) continue
-    const pending = [root],
-      ids: string[] = []
-    while (pending.length) {
-      const id = pending.pop()!
-      if (seen.has(id)) continue
-      ids.push(id)
-      seen.add(id)
-      pending.push(...map.get(id)!)
-    }
-    if (ids.length === 1) {
-      singles.push(root)
-      continue
-    }
-    if (ids.length === 2) {
-      result.set(root, { x: -156, y })
-      result.set(ids[1], { x: 156, y })
-      y += 136
-    } else if (ids.length === 3) {
-      result.set(root, { x: 0, y })
-      result.set(ids[1], { x: -221, y: y + 121 })
-      result.set(ids[2], { x: 221, y: y + 121 })
-      y += 230
-    } else if (ids.length <= 9) {
-      const n = ids.length - 1
-      const height = n > 6 ? 230 : 159
-      result.set(root, { x: 0, y: y + height })
-      ids.slice(1).forEach((id, i) => {
-        const angle = (2 * Math.PI * i) / n - Math.PI / 2
-        result.set(id, { x: Math.cos(angle) * (n > 6 ? 405 : 307), y: y + (1 + Math.sin(angle)) * height })
-      })
-      y += 2 * height + 117
-    } else {
-      const sub = position(
-        nodes.filter((n) => ids.includes(n.id)),
-        links.filter((e) => ids.includes(e.head)),
-      )
-      const ys = Array.from(sub.values(), (p) => p.y),
-        min = Math.min(...ys)
-      for (const [id, p] of sub) result.set(id, { x: p.x, y: y + p.y - min })
-      y += Math.max(...ys) - min + 118
-    }
-  }
-  singles.forEach((id, i) => result.set(id, { x: ((i % 4) - 1.5) * 204, y: y + Math.floor(i / 4) * 90 }))
-  return result
-}
-
 function fit(points: Map<string, Point>, width: number, height: number) {
   if (!points.size) return { x: 0, y: 0, k: 1 }
   const xs = Array.from(points.values(), (p) => p.x),
@@ -154,23 +93,21 @@ function edgeGeometry(a: Point, b: Point, curve: number) {
     y: (a.y + b.y + 2 * cy) / 4,
   }
 }
-export function Canvas({
-  groupSide,
+function Canvas({
   model,
   links,
   selected,
   choose,
 }: {
-  groupSide?: 'left' | 'right'
   model: Model
   links: Link[]
   selected?: string
   choose: (l: Link) => void
 }) {
-  const marker = 'arrow-' + (groupSide ? groupSide + '-' : '')
+  const marker = 'arrow-'
   const ids = new Set(links.flatMap((l) => [l.head, l.tail]))
-  const nodes = groupSide ? model.nodes : model.nodes.filter((n) => ids.has(n.id))
-  const layout = () => (groupSide ? groupPosition(nodes, links) : position(nodes, links))
+  const nodes = model.nodes.filter((n) => ids.has(n.id))
+  const layout = () => position(nodes, links)
   const [points, move] = useState(layout)
   const [camera, setCamera] = useState({ k: 1, x: 0, y: 0 })
   const svg = useRef<SVGSVGElement>(null)
@@ -250,8 +187,8 @@ export function Canvas({
             )
             const offset = (parallel.indexOf(l) - (parallel.length - 1) / 2) * 63 * (l.head > l.tail ? -1 : 1)
             const p = edgeGeometry(points.get(l.head)!, points.get(l.tail)!, offset)
-            const mode = l.moved ? 'moved' : groupSide && l.error ? 'bad' : l.side
-            const col = mode === 'moved' ? '#c7a0ff' : mode === 'bad' ? '#ff8393' : palette[mode],
+            const mode = l.moved ? 'moved' : l.side
+            const col = mode === 'moved' ? '#c7a0ff' : palette[mode],
               active = l.id === selected
             const caption = short(l.label, 9),
               width = Math.max(40, Array.from(caption).length * 12 + 17)
@@ -276,11 +213,7 @@ export function Canvas({
                   if (e.key === 'Enter' || e.key === ' ') choose(l)
                 }}
               >
-                <title>
-                  {title +
-                    ' · ' +
-                    (l.moved ? '端点已重分配' : groupSide && l.error ? '端点归属错误' : names[l.side])}
-                </title>
+                <title>{title + ' · ' + (l.moved ? '端点已重分配' : names[l.side])}</title>
                 <path d={p.d} fill="none" stroke="transparent" strokeWidth={17} />
                 <path
                   className="edge-stroke"
@@ -319,9 +252,7 @@ export function Canvas({
                 onPointerDown={(e) => down(e, n.id)}
               >
                 <title>
-                  {[n.name, n.label, n.kb, n.error ? (groupSide ? '端点归属错误' : '链接错误') : '']
-                    .filter(Boolean)
-                    .join(' · ')}
+                  {[n.name, n.label, n.kb, n.error ? '链接错误' : ''].filter(Boolean).join(' · ')}
                 </title>
                 <rect
                   x="-72"

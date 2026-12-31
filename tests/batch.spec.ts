@@ -137,6 +137,15 @@ test('批审 · 真实文件夹选择乱序对照，切换四种排序', async (
   await expect(page.locator('.batch-row')).toHaveCount(45)
   await page.locator('.batch-row button').first().click()
   await expect(page.getByLabel('样本组', { exact: true })).toHaveValue('LAB-005')
+  const pack = unzipSync((await exportData(page, '整批汇总包')).bytes)
+  const md = strFromU8(pack['summary.md'])
+  expect(md).toContain('共对齐 540 个提及')
+  expect(md).toContain('/ 420')
+  const latex = strFromU8(pack['summary.tex'])
+  expect(latex).toContain('B-cubed')
+  expect(latex).toContain('Endpoint accuracy')
+  expect(latex).toContain('\\ifdim\\linewidth')
+  expect(latex.match(/\\toprule/g)).toHaveLength(3)
 })
 test('批审 · 300 组离线恢复与 375px 队列开合', async ({ page }) => {
   await enter(page, true)
@@ -184,4 +193,62 @@ test('批审 · 同一事件循环连续切组和交错标记，无漏写或串�
     ...Array(10).fill(['approved', 'flagged']).flat(),
     'pending',
   ])
+})
+
+test('批审 · 断网回读修订包，保留存疑意见和提交记录，新增拆合可独立撤销', async ({ page }) => {
+  await enter(page, true)
+  const rows = [scenario(0).original, scenario(1).original]
+  await button(page, '导入数据').click()
+  await page.locator('input[type=file]').setInputFiles(input(rows))
+  await button(page, '开始审校').click()
+  await page.getByLabel('拆分提及 m4').check()
+  await page.keyboard.press('s')
+  await expect(page.locator('.group-docs footer')).toContainText('2 条边已重分配')
+  await page.keyboard.press('x')
+  await expect(page.locator('.status-badge')).toHaveText('存疑')
+  await page.keyboard.press('n')
+  await page.getByLabel('组审核意见').fill('复查机构别名')
+  await button(page, '保存意见').click()
+  const file = await exportData(page, '整批汇总包')
+  await button(page, '导入数据').click()
+  await page
+    .locator('input[type=file]')
+    .setInputFiles({ name: file.name, buffer: file.bytes, mimeType: 'application/zip' })
+  await button(page, '开始审校').click()
+  await expect(page.locator('.review-caption')).toContainText('继承 1 次')
+  await expect(button(page, '撤销')).toBeDisabled()
+  await expect(page.locator('.batch-progress')).toContainText('存疑 1')
+  await page.getByLabel('合并簇 N02').check()
+  await page.getByLabel('合并簇 N06').check()
+  await page.keyboard.press('m')
+  await expect(button(page, '撤销')).toBeEnabled()
+  await page.reload()
+  await expect(page.locator('.review-caption')).toContainText('复查机构别名')
+  await page.keyboard.press('Control+z')
+  await expect(button(page, '撤销')).toBeDisabled()
+  const next = await exportData(page, 'review.json')
+  expect(JSON.parse(next.bytes.toString())).toEqual(
+    JSON.parse(strFromU8(unzipSync(file.bytes)['review.json'])),
+  )
+})
+
+test('批审 · 目录内按文件名只读取图谱，跳过同目录附属 JSON', async ({ page }, testInfo) => {
+  const dir = testInfo.outputPath('runs')
+  for (let i = 0; i < 4; i++) {
+    const path = join(dir, 'part-' + i)
+    await mkdir(path, { recursive: true })
+    await writeFile(join(path, 'graph.json'), JSON.stringify(scenario(i).original))
+    await writeFile(join(path, 'stats.json'), 'auxiliary metadata')
+  }
+  await enter(page)
+  await button(page, '导入数据').click()
+  await button(page, '批量文件与文件夹').click()
+  const chooser = page.waitForEvent('filechooser')
+  await button(page, '选择文件夹').click()
+  await (await chooser).setFiles(dir)
+  await expect(page.locator('.batch-import section')).toContainText('8 个文件')
+  await page.getByLabel('按文件名筛选 待修原图 G0').selectOption('graph.json')
+  await expect(page.locator('.batch-import section')).toContainText('4 个文件')
+  await button(page, '开始审校').click()
+  await expect(page.locator('.batch-row')).toHaveCount(4)
 })

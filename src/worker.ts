@@ -1,3 +1,4 @@
+import { makeDiagram } from './core/diagramLayout'
 import { requestDiagnosis } from './core/diagnosis'
 import { auditBatch, validate, idle, type Progress } from './core/audit'
 import { openDB, type IDBPDatabase } from 'idb'
@@ -341,6 +342,8 @@ async function handle({ id, cmd, arg }: Message) {
       return activate(arg)
     case 'pair':
       return activate(source, arg)
+    case 'diagram':
+      return makeDiagram(requireBatch(arg.project).inspect(arg.id), arg.options)
     case 'diagnosticPreview': {
       const cases = requireBatch(arg.project).diagnoses(arg.id)
       previewed = { ticket: id, cases }

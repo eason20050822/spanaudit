@@ -3,6 +3,7 @@ import { indexGroup, recordsOf, str, type Raw } from './groups'
 import { reviewer, type Reviewer } from './agreement'
 import { asDual, sameDocuments } from './adjudication'
 import { records } from './stream'
+import { readReceipt, type Receipt } from './receipt'
 import type { Dataset, Sample } from './types'
 
 export type ImportPlan = { lanes: File[][] }
@@ -10,6 +11,7 @@ export interface LaneEntry {
   raw: Raw
   file: string
   review: Reviewer
+  prior?: Receipt
 }
 export function laneLabel(files: File[]) {
   return files.length === 1 ? files[0].name : files.length + ' 个文件'
@@ -55,7 +57,12 @@ export async function readLane(files: File[], progress: (bytes: number) => void)
           const old = groups.get(id)
           if (old) throw Error('重复样本组 ID · ' + id + '（已见于 ' + old.file + '）')
           if (handoff && !metadata.has(id)) throw Error('修订缺少对应样本组 · ' + id)
-          groups.set(id, { raw, file: name, review: reviewer(raw, metadata.get(id)) })
+          const detail = metadata.get(id)
+          const prior = detail && obj.format === 'spanaudit.review/3' ? readReceipt(detail) : undefined
+          // A canonical handoff carries the reviewer's actual votes. Do not give
+          // either human credit for pre-existing labels in the imported graph.
+          const review = prior ? reviewer({}, { ...prior.mark, edits: prior.edits }) : reviewer(raw, detail)
+          groups.set(id, { raw, file: name, review, prior })
         }
       }
     } catch (e) {
@@ -80,6 +87,13 @@ export function checkLanes(base: Map<string, LaneEntry>, other: Map<string, Lane
     )
   }
 }
+function votesForBase(entry: LaneEntry, anchors: Set<string>): Reviewer {
+  if (!entry.prior) return entry.review
+  // R001 can denote two unrelated split descendants in independent sessions.
+  // Only operations referring to a shared original entity are comparable votes.
+  const labels = new Map([...entry.review.labels].filter(([id]) => id === 'group' || anchors.has(id)))
+  return { ...entry.review, labels }
+}
 export async function readBatches(
   { lanes }: ImportPlan,
   progress: (n: number) => void = () => {},
@@ -103,8 +117,19 @@ export async function readBatches(
       const base = indexGroup(entry.raw)
       if (!sameDocuments(base, indexGroup(a.raw)) || !sameDocuments(base, indexGroup(b.raw)))
         throw Error('三份图的文档 ID 或原文不一致 · ' + id)
-      group = asDual(entry.raw, { a: a.raw, b: b.raw, first: a.review, second: b.review })
-    } else group = right ? { reference: entry.raw, original: right.get(id)!.raw } : { original: entry.raw }
+      const anchors = new Set(base.clusters.map((c) => 'cluster:' + c.id))
+      group = asDual(entry.raw, {
+        a: a.raw,
+        b: b.raw,
+        first: votesForBase(a, anchors),
+        second: votesForBase(b, anchors),
+      })
+    } else {
+      const active = right?.get(id) ?? entry
+      group = { original: active.raw }
+      if (right) group.reference = entry.raw
+      if (active.prior) group.prior = active.prior
+    }
     return { id, text: '', versions: [], group }
   })
   const names = lanes.map(laneLabel)

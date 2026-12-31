@@ -26,6 +26,11 @@ const test = base.extend<{ local: Mock }>({
       const body = JSON.parse(data)
       calls.push({ body, path: req.url })
       if (body.model === 'wait') return
+      if (body.model === 'oversize') {
+        res.write('字'.repeat(49000))
+        res.end('字'.repeat(49000))
+        return
+      }
       const payload = JSON.parse(body.messages[1].content)
       const isMerge = payload.mentions.some((m: { cluster: string }) => m.cluster === 'C2')
       const draft = isMerge
@@ -55,7 +60,12 @@ const test = base.extend<{ local: Mock }>({
     await once(server, 'listening')
     const url = 'http://127.0.0.1:' + (server.address() as AddressInfo).port
     context.on('request', (r) => {
-      if (/^https?:/.test(r.url()) && !r.url().startsWith(baseURL!) && !r.url().startsWith(url + '/'))
+      if (
+        /^https?:/.test(r.url()) &&
+        !r.url().startsWith(baseURL!) &&
+        !r.url().startsWith(url + '/') &&
+        !r.url().startsWith(url.replace('127.0.0.1', 'localhost') + '/')
+      )
         unexpected.push(r.url())
     })
     page.on('console', (m) => {
@@ -184,4 +194,21 @@ test('冲突诊断 · 远程拒绝、幻觉拦截、中止、保留建议均不�
   await expect(page.locator('.ai-draft')).toHaveCount(0)
   await page.getByLabel('启用本机模型').uncheck()
   await expect(page.getByLabel('接口地址')).toHaveCount(0)
+})
+
+test('离线诊断 · 本机地址提示、分块响应上限与重试', async ({ page, local }) => {
+  await open(page, true)
+  await page.getByLabel('接口地址').fill(local.url.replace('127.0.0.1', '[::1]'))
+  await page.getByLabel('模型名称').fill('oversize')
+  await button(page, '诊断当前候选').click()
+  await expect(page.getByRole('alert')).toContainText('localhost')
+  expect(local.calls).toHaveLength(0)
+  await page.getByLabel('接口地址').fill(local.url.replace('127.0.0.1', 'localhost'))
+  await button(page, '诊断当前候选').click()
+  await expect(page.getByRole('alert')).toContainText('响应过大')
+  await expect(page.locator('.ai-draft')).toHaveCount(0)
+  await page.getByLabel('模型名称').fill('keep')
+  await button(page, '诊断当前候选').click()
+  await expect(page.locator('.ai-draft')).toContainText('建议保留')
+  expect(local.calls).toHaveLength(2)
 })

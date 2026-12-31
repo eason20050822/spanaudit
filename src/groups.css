@@ -232,6 +232,15 @@
   display: block;
   margin-bottom: 7px;
 }
+.cluster-list footer .select-wrap {
+  width: 100%;
+  margin-bottom: 8px;
+}
+.cluster-list footer .select-wrap select {
+  width: 100%;
+  font-size: 12px;
+  height: 31px;
+}
 .cluster-list footer > .btn,
 .split-form > .btn {
   width: 100%;

@@ -44,6 +44,10 @@ export interface GroupStats {
   edge: [number, string?]
 }
 export type Action = {
+  diagram: [
+    { project: string; id: string; options: import('./core/figure').DiagramOptions },
+    import('./core/diagramLayout').Diagram,
+  ]
   diagnosticPreview: [
     { project: string; id: string },
     { ticket: number; cases: import('./core/diagnosticContext').DiagnosticCase[] },

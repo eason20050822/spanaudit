@@ -61,7 +61,7 @@ export function labelPairs(first: Reviewer, second: Reviewer) {
     b: second.labels.get(unit) ?? '',
   }))
 }
-export function countsOf(metric: ClusterMetrics, first: Reviewer, second: Reviewer): AgreementCounts {
+export function countsOf(metric: ClusterMetrics, first?: Reviewer, second?: Reviewer): AgreementCounts {
   const rel = metric.relations
   return {
     tp: metric.tp,
@@ -76,7 +76,7 @@ export function countsOf(metric: ClusterMetrics, first: Reviewer, second: Review
     aligned: rel.aligned.length,
     missing: rel.missing.length,
     extra: rel.extra.length,
-    labels: labelPairs(first, second),
+    labels: first && second ? labelPairs(first, second) : [],
   }
 }
 export function kappa(labels: LabelPair[]) {

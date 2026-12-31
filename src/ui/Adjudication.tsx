@@ -320,7 +320,7 @@ export function Adjudication({
               ))}
             <button
               className="btn"
-              disabled={busy || s.confirmedCustom}
+              disabled={busy || !s.manual || s.confirmedCustom}
               onClick={() => apply({ kind: 'custom' })}
             >
               确认自定义方案

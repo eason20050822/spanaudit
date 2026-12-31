@@ -1,3 +1,4 @@
+import { editRows } from './lineage'
 import { agreementPlan, type Plan } from './adjudication'
 import { decide } from './verdict'
 import { indexGroup, uniq, type Group, type GroupSource } from './groups'
@@ -64,13 +65,12 @@ export function groupReview(source: GroupSource, history: History, plan?: Plan) 
       : original
   const baseline = reference && clusterMetrics(reference, original)
   const metrics = reference && (current === original ? baseline : clusterMetrics(reference, current))
-  const old = new Map(original.edges.map((e) => [e.id, e]))
-  const moved = current.edges
-    .filter((e) => {
-      const before = old.get(e.id)
-      return before && (before.head !== e.head || before.tail !== e.tail)
-    })
-    .map((e) => e.id)
+  const moved =
+    current === original
+      ? []
+      : editRows(original, current, !!plan)
+          .filter((r) => r.moved)
+          .map((r) => r.b!.id)
   return {
     original,
     dual: plan && verdict ? { plan, state: verdict.state } : undefined,
@@ -80,6 +80,7 @@ export function groupReview(source: GroupSource, history: History, plan?: Plan) 
     metrics,
     moved,
     alerts: warnings(current, metrics),
+    archived: source.prior?.edits.length ?? 0,
     history,
   }
 }

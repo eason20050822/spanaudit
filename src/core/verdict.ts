@@ -143,8 +143,9 @@ export function decide(rawA: Raw, rawB: Raw, plan: Plan, edits: Revision[]) {
       }
       result = whole === 'B' ? rawB : whole === 'A' ? rawA : projectB(rawA, rawB, plan, choices)
     } else if (edit.kind === 'custom') {
-      // Freeze the visible candidate. Subsequent changes reopen the decision.
-      manual = true
+      // Never let the initial A preview count as a custom verdict.
+      if (!manual) throw Error('请先修改实体簇或关系端点，或直接采纳 A / B 方案')
+      if (confirmedCustom) throw Error('自定义方案已确认')
       confirmedCustom = true
     } else {
       result = edit.kind === 'retarget' ? retarget(result, edit) : resolveGroup(result, [edit])

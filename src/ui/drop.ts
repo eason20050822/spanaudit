@@ -28,6 +28,13 @@ export function selectedFolder(files: File[]) {
     (a.webkitRelativePath ?? '').localeCompare(b.webkitRelativePath ?? '', 'zh-CN', { numeric: true }),
   )
 }
+// Nested experimental runs often have the same graph file plus auxiliary
+// JSON in every folder. Keep the complete selection until the user narrows it.
+export function repeatedNames(files: File[]) {
+  const counts = new Map<string, number>()
+  for (const f of files) counts.set(f.name, (counts.get(f.name) ?? 0) + 1)
+  return [...counts].filter(([, n]) => n > 1 && n < files.length).sort((a, b) => b[1] - a[1])
+}
 export async function readDrop(dt: DataTransfer): Promise<DropSelection> {
   // Capture handles while the drag data store is readable.
   const files = Array.from(dt.files)

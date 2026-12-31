@@ -19,6 +19,7 @@ test('双审 · 离线逐簇采纳与回退、意见和全局 IAA 下钻', async
   await expect(page.locator('.agreement-scores b')).toHaveText(['57.1%', '87.0%', '14.3%', '—'])
   await page.locator('.decision-unit summary').first().click()
   await expect(page.locator('.decision-quote mark').first()).toHaveText('林舟')
+  await expect(button(page, '确认自定义方案')).toBeDisabled()
   await button(page, '采纳 B 簇').first().click()
   await expect(decideButton(page)).toBeDisabled()
   await button(page, '采纳 A 簇').last().click()
@@ -46,6 +47,7 @@ test('双审 · 离线逐簇采纳与回退、意见和全局 IAA 下钻', async
   await expect(page.locator('.decision-unit h3')).toHaveText(['端点分歧'])
   await expect(page.locator('.agreement-scores b')).toHaveText(['100.0%', '100.0%', '85.7%', '—'])
   await button(page, '导出').click()
+  await expect(page.locator('.export-card').filter({ hasText: '最终交付包' })).toBeDisabled()
   await expect(page.locator('.export-card').filter({ hasText: 'Adjudicated Gold' })).toBeDisabled()
   await button(page, '关闭').click()
   const zip = unzipSync((await exportData(page, '双审一致性报告')).bytes)
@@ -56,6 +58,7 @@ test('双审 · 离线逐簇采纳与回退、意见和全局 IAA 下钻', async
 test('双审 · 独立 60 组盲审 JSON 与 ZIP 交接，三方错序导入、人工裁决与最终金标', async ({ page }) => {
   await enter(page)
   const raw = Array.from({ length: 60 }, (_, i) => scenario(i).original)
+  raw[0].conflict_labels = { N02: 'UNKNOWN' }
   let left: Buffer, right: Buffer
   for (const i of [0, 1]) {
     await button(page, '导入数据').click()
@@ -105,7 +108,7 @@ test('双审 · 独立 60 组盲审 JSON 与 ZIP 交接，三方错序导入、�
   await page.getByLabel('合并簇 N06').check()
   await page.keyboard.press('m')
   await expect(page.locator('.group-docs footer')).toContainText('4 条边已重分配')
-  await button(page, '裁决').click()
+  await button(page, '回到裁决确认方案').click()
   await expect(decideButton(page)).toBeDisabled()
   await button(page, '确认自定义方案').click()
   await expect(decideButton(page)).toBeEnabled()
@@ -118,6 +121,15 @@ test('双审 · 独立 60 组盲审 JSON 与 ZIP 交接，三方错序导入、�
   const groups = JSON.parse(gold.bytes.toString())
   expect(groups).toHaveLength(60)
   expect(groups.slice(1)).toEqual(raw.slice(1))
+  const pack = unzipSync((await exportData(page, '最终交付包')).bytes)
+  expect(strFromU8(pack['Adjudicated Gold.json'])).toBe(gold.bytes.toString())
+  expect(strFromU8(pack['agreement.md'])).toContain('已通过 60 组')
+  expect(strFromU8(pack['agreement.tex'])).toContain('booktabs')
+  expect(JSON.parse(strFromU8(pack['decisions.json'])).agreement.reasons.n).toBe(0)
+  expect(JSON.parse(strFromU8(pack['decisions.json'])).decisions[0].units[0]).toMatchObject({
+    id: 'u1',
+    base: ['N01'],
+  })
   const g = indexGroup(groups[0])
   expect(g.edges[0].head).not.toBe(g.edges[2].head)
   expect(g.edges[0].tail).toBe(g.edges[5].head)
@@ -200,4 +212,54 @@ test('双审 · 300 组离线 JSONL 三方对照，批审进度与连续撤销�
   await page.reload()
   await expect(page.locator('.batch-row')).toHaveCount(99, { timeout: 12000 })
   await expect(page.locator('.batch-row.selected')).toContainText('LAB-004')
+})
+
+test('双审 · 人工合并原因与组级原因可独立交接，核对 κ 和标签争议', async ({ page }) => {
+  await enter(page, true)
+  const raw = scenario(0).original
+  await button(page, '导入数据').click()
+  await page.locator('input[type=file]').setInputFiles(input(raw))
+  await button(page, '开始审校').click()
+  await page.getByLabel('合并簇 N02').check()
+  await page.getByLabel('合并簇 N06').check()
+  const cause = page.getByLabel('合并冲突原因')
+  await cause.selectOption('UNKNOWN')
+  await page.getByLabel('合并簇 N06').uncheck()
+  await page.getByLabel('合并簇 N06').check()
+  await expect(cause).toHaveValue('')
+  await cause.selectOption('SOURCE_INCONSISTENCY')
+  await page.keyboard.press('m')
+  await expect(page.locator('.group-docs footer')).toContainText('来源不一致')
+  await page.keyboard.press('n')
+  await page.getByLabel('组级冲突原因').selectOption('IDENTITY_CONFLICT')
+  await button(page, '保存意见').click()
+  await page.keyboard.press('a')
+  await expect(page.locator('.status-badge')).toHaveText('已通过')
+  const a = JSON.parse((await exportData(page, 'review.json')).bytes.toString())
+  expect(a.reviews[0].edits[0]).toEqual({
+    kind: 'merge',
+    ids: ['N02', 'N06'],
+    reason: 'SOURCE_INCONSISTENCY',
+  })
+  const b = structuredClone(a)
+  b.reviews[0].reason = 'UNKNOWN'
+  await button(page, '导入数据').click()
+  await page
+    .locator('input[type=file]')
+    .setInputFiles([input(raw, 'base.json'), input(a, 'a.json'), input(b, 'b.json')])
+  await button(page, '双人裁决').click()
+  await button(page, '开始审校').click()
+  await expect(page.locator('.agreement-scores b')).toHaveText(['100.0%', '100.0%', '100.0%', '0.400'])
+  await expect(page.locator('.no-dispute')).toContainText('冲突原因有分歧')
+  await button(page, '记录原因').click()
+  await page.getByLabel('组审核意见').fill('同意 A 的解释')
+  await page.getByLabel('组级冲突原因').selectOption('IDENTITY_CONFLICT')
+  await button(page, '保存意见').click()
+  await decideButton(page).click()
+  const zip = unzipSync((await exportData(page, '最终交付包')).bytes)
+  expect(strFromU8(zip['agreement.md'])).toContain('0.4000')
+  expect(strFromU8(zip['agreement.tex'])).toContain('0.4000')
+  const summary = JSON.parse(strFromU8(zip['decisions.json']))
+  expect(summary.agreement.reasons).toEqual({ n: 3, same: 2, missing: 0, value: 0.4 })
+  expect(summary.decisions[0].review.note).toEqual('同意 A 的解释')
 })

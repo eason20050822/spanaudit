@@ -146,6 +146,16 @@ const mock = createServer(async (req, res) => {
     res.end('text')
     return
   }
+  if (req.url === '/no-body') {
+    res.writeHead(204)
+    res.end()
+    return
+  }
+  if (req.url === '/chunked') {
+    res.write('字'.repeat(50000))
+    res.end('符'.repeat(50000))
+    return
+  }
   if (req.url === '/large') {
     res.end('x'.repeat(270000))
     return
@@ -196,6 +206,9 @@ describe('回环 HTTP 服务与结构化输出协议', () => {
     }
     expect(() => localAddress({ ...config(), model: ' ' })).toThrow('模型')
     expect(localAddress({ ...config(), endpoint: 'http://[::1]:8080/v1' }).local).toBe(true)
+    await expect(
+      requestDiagnosis(split, { ...config(), endpoint: 'http://[::1]:8080/v1' }, signal()),
+    ).rejects.toThrow('localhost')
     expect(calls).toHaveLength(0)
   })
   it.each(['llama', 'compatible'] as const)(
@@ -238,6 +251,8 @@ describe('回环 HTTP 服务与结构化输出协议', () => {
     for (const [url, msg] of [
       ['/redirect', '无法连接'],
       ['/large', '过大'],
+      ['/chunked', '过大'],
+      ['/no-body', 'JSON'],
       ['/invalid', 'JSON'],
       ['/deny', 'HTTP 403'],
       ['/invent', '证据句'],

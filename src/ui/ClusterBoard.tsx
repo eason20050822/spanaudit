@@ -242,7 +242,10 @@ function SplitPanel({
             <Select
               aria-label="冲突溯因"
               value={reason}
-              onChange={(e) => setReason(e.target.value as typeof reason)}
+              onChange={(e) => {
+                setReason(e.target.value as typeof reason)
+                e.target.blur()
+              }}
             >
               <option value="">不指定原因</option>
               {Object.entries(reasons).map(([k, v]) => (
@@ -314,6 +317,13 @@ export function ClusterBoard({ data, version, setVersion, busy, apply, initial, 
   )
   const [query, setQuery] = useState('')
   const [merge, setMerge] = useState<string[]>(draft?.kind === 'merge' ? draft.ids : [])
+  const [mergeReason, chooseReason] = useState<Cause | ''>('')
+  function chooseClusters(ids: string[]) {
+    chooseReason('')
+    setMerge(ids)
+  }
+  const submitMerge = () =>
+    commit({ kind: 'merge', ids: merge, ...(mergeReason ? { reason: mergeReason } : {}) })
   const [subset, setSubset] = useState<string[]>(draft?.kind === 'split' ? draft.members : [])
   const c = g.clusters.find((c) => c.id === selected) ?? g.clusters[0]
   function pick(id: string) {
@@ -336,7 +346,7 @@ export function ClusterBoard({ data, version, setVersion, busy, apply, initial, 
   const clusterItems = useRef<HTMLDivElement>(null)
   useBoardKey((key) => {
     if (key !== 'm' || !editable || busy) return
-    if (merge.length >= 2) commit({ kind: 'merge', ids: merge })
+    if (merge.length >= 2) submitMerge()
     else clusterItems.current?.querySelector<HTMLInputElement>('input:not(:checked)')?.focus()
   })
   const total = data.history.past.length
@@ -351,7 +361,7 @@ export function ClusterBoard({ data, version, setVersion, busy, apply, initial, 
   function send(edit: GroupEdit) {
     setProposed(undefined)
     apply(edit)
-    setMerge([])
+    chooseClusters([])
     setFilter('')
     setSubset([])
     setQuery('')
@@ -465,7 +475,7 @@ export function ClusterBoard({ data, version, setVersion, busy, apply, initial, 
                     aria-label={'合并簇 ' + node.id}
                     checked={merge.includes(node.id)}
                     disabled={busy}
-                    onChange={() => setMerge(toggle(merge, node.id))}
+                    onChange={() => chooseClusters(toggle(merge, node.id))}
                   />
                 )}
                 <button onClick={() => pick(node.id)} title={[node.id, node.name, ...names].join(' · ')}>
@@ -495,16 +505,33 @@ export function ClusterBoard({ data, version, setVersion, busy, apply, initial, 
             {!!merge.length && (
               <small>
                 合并后保留 {merge[0]} ·{' '}
-                <button className="accent" onClick={() => setMerge([])}>
+                <button className="accent" onClick={() => chooseClusters([])}>
                   清空
                 </button>
               </small>
+            )}
+            {merge.length >= 2 && !draft && (
+              <Select
+                aria-label="合并冲突原因"
+                value={mergeReason}
+                onChange={(e) => {
+                  chooseReason(e.target.value as Cause | '')
+                  e.target.blur()
+                }}
+              >
+                <option value="">合并原因（可选）</option>
+                {Object.entries(causes).map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v}
+                  </option>
+                ))}
+              </Select>
             )}
             <button
               className={'btn ' + (merge.length >= 2 ? 'primary' : '')}
               title="合并勾选的实体簇 (M)"
               disabled={busy || merge.length < 2}
-              onClick={() => commit({ kind: 'merge', ids: merge })}
+              onClick={submitMerge}
             >
               <GitMerge size={16} />
               合并实体 · {merge.length}
@@ -543,11 +570,11 @@ export function ClusterBoard({ data, version, setVersion, busy, apply, initial, 
         />
         <footer className="g-row">
           <span>
-            {total ? total + ' 次精修' : '尚未精修'}
+            {total ? total + ' 次精修' : data.archived ? '继承 ' + data.archived + ' 次精修' : '尚未精修'}
             {last?.kind === 'split'
               ? ' · 拆分 ' + last.source + (last.reason ? ' · ' + reasons[last.reason] : '')
               : last?.kind === 'merge'
-                ? ' · 合并 ' + last.ids.join(' + ')
+                ? ' · 合并 ' + last.ids.join(' + ') + (last.reason ? ' · ' + causes[last.reason] : '')
                 : last?.kind === 'adopt'
                   ? ' · 采纳 ' + last.side
                   : last?.kind === 'retarget'

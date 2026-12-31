@@ -25,6 +25,14 @@
 .batch-import section p {
   margin: 5px 0 10px;
 }
+.batch-import .directory-choice {
+  max-width: 100%;
+  margin-top: 8px;
+}
+.batch-import .directory-choice select {
+  width: 100%;
+  text-overflow: ellipsis;
+}
 .batch-import section button {
   height: 32px;
   font-size: 12px;

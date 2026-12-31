@@ -1,7 +1,8 @@
 import { useState, useRef } from 'react'
 import { ArrowLeftRight, Check, Files, FolderOpen } from 'lucide-react'
 import type { ImportPlan } from '../core/batchImport'
-import { readDrop, selectedFolder, type DropSelection } from './drop'
+import { readDrop, repeatedNames, selectedFolder, type DropSelection } from './drop'
+import { Select } from './common'
 
 type Props = {
   initial: File[][]
@@ -18,6 +19,16 @@ export function lanesFromDrop(drop: DropSelection) {
 export function BatchImport({ initial, busy, back, previous, run }: Props) {
   const [lanes, setLanes] = useState(initial)
   const [error, setError] = useState('')
+  const [scopes, setScopes] = useState(new Map<File[], string>())
+  const namesInLanes = lanes.map(repeatedNames)
+  const effective = lanes.map((list) =>
+    scopes.get(list) ? list.filter((f) => f.name === scopes.get(list)) : list,
+  )
+  function narrow(files: File[], name: string) {
+    const next = new Map(lanes.map((list) => [list, scopes.get(list) ?? '']))
+    next.set(files, name)
+    setScopes(next)
+  }
   const [scanning, setScanning] = useState(false)
   const file = useRef<HTMLInputElement>(null)
   const folder = useRef<HTMLInputElement>(null)
@@ -119,7 +130,7 @@ export function BatchImport({ initial, busy, back, previous, run }: Props) {
           ? '按组 ID 匹配原图和两份独立修订。A、B 可放入 review.json、整批汇总 ZIP、图谱文件或文件夹。'
           : '每栏可放入多个 Group JSON、JSON 数组、JSONL 或文件夹。按组 ID 配对，文件名不参与匹配。'}
       </p>
-      {lanes.map((list, i) => (
+      {effective.map((list, i) => (
         <section
           key={i}
           onDragOver={(e) => e.preventDefault()}
@@ -133,6 +144,22 @@ export function BatchImport({ initial, busy, back, previous, run }: Props) {
             <h3>{names[i]}</h3>
             <span>{list.length ? list.length + ' 个文件' : '拖入此处'}</span>
           </div>
+          {!!namesInLanes[i].length && (
+            <Select
+              className="directory-choice"
+              aria-label={'按文件名筛选 ' + names[i]}
+              value={scopes.get(lanes[i]) ?? ''}
+              disabled={disabled}
+              onChange={(e) => narrow(lanes[i], e.target.value)}
+            >
+              <option value="">全部文件（{lanes[i].length}）</option>
+              {namesInLanes[i].map(([name, n]) => (
+                <option key={name} value={name}>
+                  只读 {name}（{n}）
+                </option>
+              ))}
+            </Select>
+          )}
           <p
             className="truncate"
             title={list
@@ -191,9 +218,9 @@ export function BatchImport({ initial, busy, back, previous, run }: Props) {
           返回
         </button>
         <button
-          disabled={disabled || lanes.some((l) => !l.length)}
+          disabled={disabled || effective.some((l) => !l.length)}
           className="btn primary"
-          onClick={() => run({ lanes })}
+          onClick={() => run({ lanes: effective })}
         >
           <Check size={15} />
           开始审校

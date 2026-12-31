@@ -1,4 +1,4 @@
-import { agreement, type Agreement } from './agreement'
+import { agreement, countsOf, type Agreement, type AgreementCounts } from './agreement'
 import { pending, type History } from './groupEdit'
 import type { GroupReview } from './groupReview'
 
@@ -51,9 +51,10 @@ export interface BatchRow {
   pairwise?: number
   b3?: number
   accuracy?: number | null
+  comparison?: AgreementCounts
   dual?: {
     local: Agreement
-    stats: import('./agreement').AgreementCounts
+    stats: AgreementCounts
     disputed: boolean
     open: number
     strategy: string
@@ -104,6 +105,7 @@ export function summarize(view: GroupReview, mark: Mark): BatchRow {
     extra,
     risk,
     paired: !!m,
+    comparison: view.metrics && countsOf(view.metrics),
     dual: dual
       ? {
           local: agreement([dual.plan.stats]),
@@ -114,7 +116,7 @@ export function summarize(view: GroupReview, mark: Mark): BatchRow {
           labelErrors: dual.plan.tagDisputes.length,
         }
       : undefined,
-    edits: history.past.length,
+    edits: view.archived + history.past.length,
     mark,
     pairwise: m?.pairwise?.f1,
     b3: m?.b3?.f1,

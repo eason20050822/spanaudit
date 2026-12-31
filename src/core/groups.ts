@@ -4,6 +4,7 @@ export interface GroupSource {
   original: Raw
   reference?: Raw
   dual?: import('./agreement').DualInput
+  prior?: import('./receipt').Receipt
 }
 export interface Doc {
   id: string

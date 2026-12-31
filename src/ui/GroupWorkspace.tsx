@@ -187,6 +187,7 @@ export function GroupWorkspace({
         zip: 'SpanAudit-review.zip',
         final: 'Adjudicated Gold.json',
         agreement: '双审一致性报告.zip',
+        delivery: 'SpanAudit-final.zip',
       }[mode]
       saveDownload(blob, name)
       close()
@@ -367,7 +368,7 @@ export function GroupWorkspace({
               locate={locate}
             />
           ) : graph ? (
-            <GroupGraph key={g.id} data={data} initial={inspect} names={info.names} />
+            <GroupGraph key={g.id} project={info.project} data={data} initial={inspect} names={info.names} />
           ) : judging && row && data.dual ? (
             <Adjudication
               key={g.id}
@@ -400,12 +401,20 @@ export function GroupWorkspace({
               <div className="g-row review-caption">
                 <span className={'status-badge ' + row.mark.status}>{statusText[row.mark.status]}</span>
                 {row.mark.reason && <span>{causes[row.mark.reason]}</span>}
-                {dual ? (
+                {data.dual?.state.manual && !data.dual.state.confirmedCustom && (!judging || graph) ? (
+                  <button className="g-row warn" onClick={showChoices}>
+                    回到裁决确认方案 <ArrowRight size={14} />
+                  </button>
+                ) : dual ? (
                   <span className={row.dual?.open ? 'warn' : 'accent'}>
                     {row.dual?.open ? '待判 ' + row.dual.open + ' 项' : '裁决方案已就绪'}
                   </span>
                 ) : (
-                  !!row.edits && <span className="accent">已精修</span>
+                  !!row.edits && (
+                    <span className="accent">
+                      已精修{data.archived ? ' · 继承 ' + data.archived + ' 次' : ''}
+                    </span>
+                  )
                 )}
                 <span className="truncate muted" title={row.mark.note}>
                   {row.mark.note ||
@@ -501,9 +510,17 @@ export function GroupWorkspace({
                 </div>
                 <button
                   className="export-card pack"
-                  disabled={busy}
-                  onClick={() => download('agreement', true)}
+                  disabled={busy || !!pending}
+                  onClick={() => download('delivery', true)}
                 >
+                  <Package />
+                  <span>
+                    <b>最终交付包.zip</b>
+                    <small>{pending ? '请先确认所有组的裁决' : '最终金标、双审报告、三线表与裁决记录'}</small>
+                  </span>
+                  <ArrowRight />
+                </button>
+                <button className="export-card" disabled={busy} onClick={() => download('agreement', true)}>
                   <Package />
                   <span>
                     <b>双审一致性报告.zip</b>
@@ -527,7 +544,8 @@ export function GroupWorkspace({
             ) : (
               <>
                 <div className="muted">
-                  {g.id} · {changed ? 'Resolved Gold' : '原图'} · {g.docs.length} 篇文档
+                  {g.id} · {changed ? 'Resolved Gold' : data.archived ? '已导入修订' : '原图'} ·{' '}
+                  {g.docs.length} 篇文档
                 </div>
                 <button className="export-card pack" disabled={busy} onClick={() => download('zip', true)}>
                   <Package />
@@ -572,6 +590,9 @@ export function GroupWorkspace({
                   <ArrowRight />
                 </button>
                 <p>仅导出已提交的拆合。勾选提及或填写名称后，请先提交再导出。</p>
+                {!!data.archived && (
+                  <p>修订包中已有的 {data.archived} 次操作会保留在记录里。撤销只影响导入后的修改。</p>
+                )}
               </>
             )}
           </div>

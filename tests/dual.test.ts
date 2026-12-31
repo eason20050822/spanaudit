@@ -81,7 +81,8 @@ describe('IAA 的统计单位和退化情况', () => {
       mentions: [a.mentions[0]],
       clusters: [{ ...a.clusters[0], members: [a.mentions[0].id] }],
     }
-    const singleton = countsOf(clusterMetrics(one, one), reviewer({}), reviewer({}))
+    const singleton = countsOf(clusterMetrics(one, one))
+    expect(singleton.labels).toEqual([])
     expect(agreement([singleton]).pairwise?.f1).toEqual(1)
     const r = agreement([plan.stats, singleton])
     expect(r.pairwise?.f1).toBeCloseTo(4 / 7, 10)
@@ -184,6 +185,9 @@ describe('裁决单元、关联边和手工方案', () => {
     const stats = structuredClone(s.snapshot().agreement)
     await expect(s.change({ ids: [id], patch: { status: 'approved' } })).rejects.toThrow('未裁决')
     expect(() => s.export('final')).toThrow('不能导出')
+    expect(() => s.export('delivery')).toThrow('不能导出')
+    await expect(s.visit(id, { kind: 'custom' })).rejects.toThrow('请先修改')
+    expect(s.inspect(id).history.past).toEqual([])
     expect(() => s.export('groups')).toThrow('最终金标')
     await s.visit(id, demoSplit)
     await s.visit(id, demoMerge)
@@ -195,12 +199,27 @@ describe('裁决单元、关联边和手工方案', () => {
     const next = await BatchSession.open('x', rows, port)
     const graphs = JSON.parse(await next.export('final').text())
     expect(clusterMetrics(indexGroup(graphs[0]), indexGroup(rows[0].group!.dual!.b)).pairwise!.f1).toBe(1)
+    const delivery = unzipSync(new Uint8Array(await next.export('delivery').arrayBuffer()))
+    expect(Object.keys(delivery).sort()).toEqual([
+      'Adjudicated Gold.json',
+      'agreement.md',
+      'agreement.tex',
+      'decisions.json',
+    ])
+    expect(JSON.parse(strFromU8(delivery['Adjudicated Gold.json']))).toEqual(graphs)
+    const trace = JSON.parse(strFromU8(delivery['decisions.json'])).decisions[0]
+    expect(trace.units).toEqual(next.inspect(id).dual!.plan.units)
+    expect(trace.reviewers.map((r: { side: string }) => r.side)).toEqual(['A', 'B'])
+    expect(strFromU8(delivery['agreement.md'])).toContain('身份冲突')
+    await expect(next.visit(id, { kind: 'custom' })).rejects.toThrow('已确认')
     const undo = await next.visit(id, 'undo')
+    expect(() => next.export('delivery')).toThrow('不能导出')
     expect(undo.row).toMatchObject({ mark: { status: 'pending', note: '裁决 | <保留>' }, dual: { open: 1 } })
     expect(visibleRows(next.snapshot().rows, { ...startFilter, tab: 'unresolved' })).toHaveLength(1)
     expect((await next.visit(id, 'redo')).row.dual!.open).toBe(0)
     expect(next.snapshot().agreement).toEqual(stats)
     const report = unzipSync(new Uint8Array(await next.export('agreement').arrayBuffer()))
+    expect(report['Adjudicated Gold.json']).toBeUndefined()
     expect(strFromU8(report['agreement.md'])).toContain('裁决 \\| &lt;保留&gt;')
     expect(strFromU8(report['agreement.tex']).match(/\\toprule/g)).toHaveLength(3)
     expect(JSON.parse(strFromU8(report['decisions.json'])).decisions[0].edits).toHaveLength(3)
@@ -293,4 +312,52 @@ it('合并溯因同样按原簇归档，已有操作原因不被未填写的原�
     ['cluster:left', 'UNKNOWN'],
     ['cluster:right', 'UNKNOWN'],
   ])
+})
+
+it('盲审包只计双方实际提交的共同原簇标签，排除继承标签与各自新簇编号', async () => {
+  const base = scenario(0).original
+  base.conflict_labels = { N03: 'IDENTITY_CONFLICT' }
+  const meta = {
+    id: 'LAB-001',
+    note: '',
+    status: 'approved',
+    reason: '',
+    edits: [demoSplit, { kind: 'merge', ids: ['R001', 'N02'], reason: 'EXTRACTION_ERROR' }],
+  }
+  const f = file({
+    format: 'spanaudit.review/3',
+    groups: [resolveGroup(base, meta.edits as Revision[])],
+    reviews: [meta],
+  })
+  const d = await readBatches({ lanes: [[file(base)], [f], [f]] })
+  const s = await BatchSession.open('a', d.rows, memory())
+  expect(s.snapshot().agreement!.clusterReasons.n).toBe(2)
+  expect(s.inspect('LAB-001').dual!.plan.stats.labels.map((v) => v.unit)).toEqual([
+    'cluster:N01',
+    'cluster:N02',
+  ])
+})
+
+it('一处组级分歧与两处原簇一致得到 κ = 0.4，单列退化口径', async () => {
+  const a = scenario(0).original
+  const users = await Promise.all(
+    ['IDENTITY_CONFLICT', 'UNKNOWN'].map(async (reason) => {
+      const input = await readBatches({ lanes: [[file(a)]] })
+      const local = await BatchSession.open('review', input.rows, memory())
+      await local.visit('LAB-001', { kind: 'merge', ids: ['N02', 'N06'], reason: 'SOURCE_INCONSISTENCY' })
+      await local.change({
+        ids: ['LAB-001'],
+        patch: { status: 'approved', reason: reason as 'IDENTITY_CONFLICT' | 'UNKNOWN' },
+      })
+      return new File([local.export('review')], 'review.json')
+    }),
+  )
+  const dataset = await readBatches({ lanes: [[file(a)], [users[0]], [users[1]]] })
+  const s = await BatchSession.open('judge', dataset.rows, memory())
+  expect(s.snapshot().agreement).toMatchObject({
+    groupReasons: { n: 1, value: null },
+    clusterReasons: { n: 2, same: 2, value: null },
+    reasons: { n: 3, value: 0.4 },
+  })
+  expect(s.snapshot().rows[0].dual).toMatchObject({ disputed: true, open: 0, labelErrors: 1 })
 })

@@ -13,7 +13,7 @@ import {
   visibleRows,
 } from '../src/core/batch'
 import { mdCell, texCell } from '../src/core/batchExport'
-import { readDrop, selectedFolder } from '../src/ui/drop'
+import { readDrop, selectedFolder, repeatedNames } from '../src/ui/drop'
 
 function fixture() {
   const state = new Map<string, unknown>()
@@ -28,6 +28,17 @@ function fixture() {
 }
 const file = (data: unknown, name = 'a.json') => new File([JSON.stringify(data)], name)
 describe('批量目录和组校验', () => {
+  it('按跨目录重复文件名提供选项，默认不会跳过文件', () => {
+    const chosen = ['graph.json', 'run.json', 'graph.json', 'run.json', 'graph.json', 'info.json'].map(
+      (name) => file({}, name),
+    )
+    expect(repeatedNames(chosen)).toEqual([
+      ['graph.json', 3],
+      ['run.json', 2],
+    ])
+    expect(repeatedNames(chosen.filter((f) => f.name === 'run.json'))).toEqual([])
+    expect(chosen).toHaveLength(6)
+  })
   it('只读遍历多页文件夹和下级目录，过滤无关文件', async () => {
     const f = (name: string) => ({
       name,
@@ -165,4 +176,79 @@ describe('批次审校状态', () => {
     expect(mdCell('x | y')).toBe('x \\| y')
     expect(texCell('文#_\\&{X}')).toBe('文\\#\\_\\textbackslash{}\\&\\{X\\}')
   })
+})
+
+describe('继续审校交接图', () => {
+  it.each(['json', 'zip'])('回读 %s 后只撤销新增操作，原图、修订与意见均可再交接', async (kind) => {
+    const start = await BatchSession.open('a', batchDemo(2).rows, fixture().port)
+    const id = 'LAB-001'
+    await start.visit(id, demoSplit)
+    const patch = { status: 'approved', reason: 'EXTRACTION_ERROR', note: '核过 D02' } as const
+    await start.change({ ids: [id], patch })
+    const original = JSON.parse(await start.export('review').text())
+    const f = new File([start.export(kind === 'json' ? 'review' : 'zip')], 'review.' + kind)
+    const batch = await readBatches({ lanes: [[f]] })
+    const port = fixture().port
+    const copy = await BatchSession.open('b', batch.rows, port)
+    expect(copy.snapshot().rows[0]).toMatchObject({ edits: 1, mark: patch })
+    expect(copy.inspect(id).history.past).toHaveLength(0)
+    expect(copy.inspect(id).archived).toEqual(1)
+    await copy.visit(id, 'undo')
+    expect(JSON.parse(await copy.export('review').text())).toEqual(original)
+    const merge = { ...demoMerge, reason: 'SOURCE_INCONSISTENCY' } as const
+    await copy.visit(id, merge)
+    const reopen = await BatchSession.open('b', batch.rows, port)
+    expect(reopen.snapshot().rows[0]).toMatchObject({ edits: 2, mark: { ...patch, status: 'pending' } })
+    const hand = JSON.parse(await reopen.export('review').text())
+    expect(hand.reviews[0].edits).toEqual([demoSplit, merge])
+    const paired = await readBatches({
+      lanes: [[file(batchDemo(2).rows.map((r) => r.group!.reference))], [file(hand)]],
+    })
+    expect(paired.rows[0].group!.prior!.edits).toEqual([demoSplit, merge])
+    expect(paired.rows[0].group!.reference).toBeDefined()
+    await reopen.visit(id, 'undo')
+    expect(JSON.parse(await reopen.export('review').text()).groups).toEqual(original.groups)
+  })
+  it('无效存档命令不能进入本地操作历史', async () => {
+    const session = await BatchSession.open('a', batchDemo(1).rows, fixture().port)
+    const hand = JSON.parse(await session.export('review').text())
+    for (const wrong of [
+      { kind: 'custom' },
+      null,
+      { kind: 'merge', ids: ['n', 'n'] },
+      { ...demoSplit, confirm: { a: 32 } },
+    ]) {
+      hand.reviews[0].edits = [wrong]
+      await expect(readBatches({ lanes: [[file(hand)]] })).rejects.toThrow('拆合记录无效')
+    }
+    hand.reviews[0].status = 'constructor'
+    await expect(readBatches({ lanes: [[file(hand)]] })).rejects.toThrow('审核状态')
+  })
+})
+
+it('双批三线表与 Markdown 按组内计数汇总，单图不生成参照分数', async () => {
+  const data = batchDemo(1),
+    original = data.rows[0]
+  const one = {
+    sample_id: 'one',
+    documents: [{ id: 'd', text: '鱼' }],
+    mentions: [{ id: 'm', document: 'd', entity_id: 'n', start: 0, end: 1 }],
+    graph: { nodes: [{ id: 'n' }] },
+    evidence: {},
+  }
+  const rows = [original, { ...original, id: 'one', group: { original: one, reference: one } }]
+  const session = await BatchSession.open('review', rows, fixture().port)
+  const output = unzipSync(new Uint8Array(await session.export('zip').arrayBuffer()))
+  const tex = strFromU8(output['summary.tex'])
+  expect(tex).toContain('Pairwise & 0.6667 & 0.5000 & 0.5714')
+  expect(tex).toContain('B-cubed & 0.9000 & 0.8667 & 0.8830')
+  expect(tex).toContain('Endpoint accuracy & 0.1429')
+  expect(strFromU8(output['summary.md'])).toContain('双端正确 1 / 7')
+  const standalone = await BatchSession.open(
+    'solo',
+    [{ ...original, id: 'one', group: { original: one } }],
+    fixture().port,
+  )
+  const zip = unzipSync(new Uint8Array(await standalone.export('zip').arrayBuffer()))
+  expect(strFromU8(zip['summary.tex'])).not.toContain('B-cubed')
 })
