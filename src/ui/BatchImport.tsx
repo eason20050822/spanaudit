@@ -1,0 +1,174 @@
+import { useState, useRef } from 'react'
+import { ArrowLeftRight, Check, Files, FolderOpen } from 'lucide-react'
+import type { ImportPlan } from '../core/batchImport'
+import { readDrop, selectedFolder, type DropSelection } from './drop'
+
+type Props = {
+  initial: File[][]
+  busy: boolean
+  back: () => void
+  previous: string
+  run: (plan: ImportPlan) => void
+}
+export function lanesFromDrop(drop: DropSelection) {
+  const lanes = drop.folders ?? [drop.files]
+  if (lanes.length > 2) throw Error('单批或对照导入支持一至两个文件夹')
+  return lanes
+}
+export function BatchImport({ initial, busy, back, previous, run }: Props) {
+  const [lanes, setLanes] = useState(initial)
+  const [error, setError] = useState('')
+  const [scanning, setScanning] = useState(false)
+  const file = useRef<HTMLInputElement>(null)
+  const folder = useRef<HTMLInputElement>(null)
+  const active = useRef(0)
+  const disabled = busy || scanning
+  function pick(i: number, files: File[]) {
+    if (!files.length) return
+    setError('')
+    setLanes((before) => before.map((list, j) => (j === i ? files : list)))
+  }
+  async function dropFiles(i: number, dt: DataTransfer) {
+    if (disabled) return
+    setScanning(true)
+    try {
+      const drop = await readDrop(dt)
+      if (drop.folders && drop.folders.length > 1) {
+        setLanes(lanesFromDrop(drop))
+        setError('')
+      } else pick(i, drop.files)
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setScanning(false)
+    }
+  }
+  const names = lanes.length === 1 ? ['待修原图 G0'] : ['A · 参照图 G*', 'B · 待修原图 G0']
+  return (
+    <div className="batch-import">
+      <input
+        type="file"
+        hidden
+        multiple
+        accept=".json,.jsonl"
+        aria-label="选择批量文件"
+        ref={file}
+        onChange={(e) => {
+          pick(active.current, [...(e.target.files ?? [])])
+          e.target.value = ''
+        }}
+      />
+      <input
+        type="file"
+        hidden
+        multiple
+        aria-label="选择批量目录"
+        ref={(el) => {
+          folder.current = el
+          el?.setAttribute('webkitdirectory', '')
+        }}
+        onChange={(e) => {
+          try {
+            pick(active.current, selectedFolder([...(e.target.files ?? [])]))
+          } catch (err) {
+            setError((err as Error).message)
+          }
+          e.target.value = ''
+        }}
+      />
+      <div className="g-row group-tabs">
+        <button
+          disabled={disabled}
+          className={lanes.length === 1 ? 'on' : ''}
+          onClick={() => setLanes([lanes.at(-1)!])}
+        >
+          单批审校
+        </button>
+        <button
+          disabled={disabled}
+          className={lanes.length === 2 ? 'on' : ''}
+          onClick={() => setLanes(lanes.length === 2 ? lanes : [[], lanes[0]])}
+        >
+          双批对照
+        </button>
+      </div>
+      <p>每栏可放入多个 Group JSON、JSON 数组、JSONL 或文件夹。按组 ID 配对，文件名不参与匹配。</p>
+      {lanes.map((list, i) => (
+        <section
+          key={i}
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => {
+            e.preventDefault()
+            e.stopPropagation()
+            void dropFiles(i, e.dataTransfer)
+          }}
+        >
+          <div className="g-row">
+            <h3>{names[i]}</h3>
+            <span>{list.length ? list.length + ' 个文件' : '拖入此处'}</span>
+          </div>
+          <p
+            className="truncate"
+            title={list
+              .slice(0, 10)
+              .map((f) => f.name)
+              .join('、')}
+          >
+            {list.length
+              ? list
+                  .slice(0, 3)
+                  .map((f) => f.name)
+                  .join('、') + (list.length > 3 ? ' …' : '')
+              : '尚未选择'}
+          </p>
+          <div className="g-row">
+            <button
+              disabled={disabled}
+              className="btn"
+              onClick={() => {
+                active.current = i
+                file.current?.click()
+              }}
+            >
+              <Files size={15} />
+              选择文件
+            </button>
+            <button
+              disabled={disabled}
+              className="btn"
+              onClick={() => {
+                active.current = i
+                folder.current?.click()
+              }}
+            >
+              <FolderOpen size={15} />
+              选择文件夹
+            </button>
+          </div>
+        </section>
+      ))}
+      {lanes.length === 2 && (
+        <button className="g-row accent" disabled={disabled} onClick={() => setLanes([...lanes].reverse())}>
+          <ArrowLeftRight size={14} />
+          交换两批
+        </button>
+      )}
+      {previous && <p className="warn">导入成功后将替换上次导入。请先导出需保留的审核记录。</p>}
+      {error && <p role="alert">{error}</p>}
+      {scanning && <p role="status">正在读取目录…</p>}
+      <div className="dialog-actions">
+        <button disabled={disabled} className="btn" onClick={back}>
+          返回
+        </button>
+        <button
+          disabled={disabled || lanes.some((l) => !l.length)}
+          className="btn primary"
+          onClick={() => run({ lanes })}
+        >
+          <Check size={15} />
+          开始审校
+        </button>
+      </div>
+    </div>
+  )
+}

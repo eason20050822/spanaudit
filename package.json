@@ -1,6 +1,6 @@
 {
   "name": "spanaudit",
-  "version": "2.1.0",
+  "version": "3.0.0",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -15,6 +15,7 @@
     "e2e": "playwright test"
   },
   "dependencies": {
+    "fflate": "0.8.4",
     "idb": "^8.0.3",
     "lucide-react": "^0.544.0",
     "react": "^19.2.0",

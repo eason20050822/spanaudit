@@ -14,6 +14,7 @@ import {
 import { defaults, idle } from './core/audit'
 import { AuditDialog } from './ui/Audit'
 import { rpc } from './client'
+import { readDrop, type DropSelection } from './ui/drop'
 import { initialFilter, type Filter, type Decision, type Review, type Pair, type Version } from './core/types'
 import type { Info, View } from './rpc'
 import { resolve } from './core/resolve'
@@ -33,7 +34,7 @@ function App() {
   const [filter, setFilter] = useState<Filter>(initialFilter)
   const [modal, setModal] = useState<Modal>('')
   const [drawer, setDrawer] = useState(false)
-  const [drop, setDrop] = useState<File[]>()
+  const [drop, setDrop] = useState<DropSelection>()
   const [drag, setDrag] = useState(false)
   const [metrics, setMetrics] = useState(location.hash === '#/metrics')
   const [error, setError] = useState('')
@@ -282,8 +283,12 @@ function App() {
         e.preventDefault()
         setDrag(false)
         if (!modal) {
-          startImport()
-          setDrop([...e.dataTransfer.files])
+          void readDrop(e.dataTransfer)
+            .then((selection) => {
+              startImport()
+              setDrop(selection)
+            })
+            .catch((e) => setError(e.message))
         }
       }}
     >

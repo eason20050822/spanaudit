@@ -4,10 +4,12 @@ import { graph } from './core/relations'
 import { compare } from './core/align'
 import { evaluate } from './core/metrics'
 import { groupDemo } from './core/groupDemo'
-import { advance, emptyHistory, resolveGroup, type History } from './core/groupEdit'
+import { resolveGroup } from './core/groupEdit'
+import { BatchSession } from './core/batchSession'
+import { readBatches } from './core/batchImport'
 import { indexGroup } from './core/groups'
 import { clusterMetrics } from './core/clusterMetrics'
-import { groupReview } from './core/groupReview'
+import { batchDemo } from './core/batchDemo'
 import { demo } from './core/demo'
 import { preview, readDataset } from './core/import'
 import { jsonl, markdown } from './core/export'
@@ -16,6 +18,21 @@ import { type Pair, type Dataset, type Case, type Reviews, sides, blank } from '
 import type { Info, View, Message, Source, Action } from './rpc'
 
 let db: IDBPDatabase | undefined
+let batchSession: BatchSession | undefined
+function requireBatch(p: string) {
+  if (!batchSession || p !== project) throw Error('样本组已切换')
+  return batchSession
+}
+async function writeState(entries: [string, unknown][]) {
+  for (const [name, value] of entries) fallback.set(name, value)
+  if (!db) return
+  try {
+    const tx = db.transaction('state', 'readwrite')
+    await Promise.all([...entries.map(([name, value]) => tx.store.put(value, name)), tx.done])
+  } catch {
+    db = undefined
+  }
+}
 let data: Dataset, pair: Pair, cases: Case[], info: Info
 let source: Source = 'demo',
   project = '',
@@ -78,8 +95,18 @@ async function restore(): Promise<Dataset | undefined> {
 }
 async function activate(s: Source, requested?: Pair): Promise<Info> {
   stopAudit()
-  const p = s === 'demo' ? 'demo-v1' : s === 'group' ? 'group-demo-v1' : recent!.key
-  const dataset = p === project ? data : s === 'demo' ? demo() : s === 'group' ? groupDemo() : await restore()
+  const p =
+    s === 'demo' ? 'demo-v1' : s === 'group' ? 'group-demo-v1' : s === 'batch' ? 'batch-demo-v3' : recent!.key
+  const dataset =
+    p === project
+      ? data
+      : s === 'demo'
+        ? demo()
+        : s === 'group'
+          ? groupDemo()
+          : s === 'batch'
+            ? batchDemo()
+            : await restore()
   if (!dataset) throw Error('本地数据不可用，请重新导入')
   const selected: Pair = requested ?? (await get(p + '-pair')) ?? [0, dataset.names.length > 1 ? 1 : -1]
   const k = p + ':' + selected.join(':')
@@ -96,6 +123,9 @@ async function activate(s: Source, requested?: Pair): Promise<Info> {
         return { row, diff: selected[1] < 0 ? [] : compare(a, b) }
       })
   const metrics = evaluate(batch, selected)
+  batchSession = groups
+    ? await BatchSession.open(k, dataset.rows, { read: get, write: writeState, persistent: () => !!db })
+    : undefined
   data = dataset
   cases = batch
   pair = selected
@@ -123,6 +153,7 @@ async function activate(s: Source, requested?: Pair): Promise<Info> {
     count: dataset.rows.length,
     project,
     groups,
+    batch: batchSession?.snapshot(),
     pair,
     metrics,
     issues: cases.filter((c) => c.diff.some((d) => d.kind !== 'EXACT')).length,
@@ -209,19 +240,24 @@ async function handle({ id, cmd, arg }: Message) {
         db = undefined
       }
       const last = await get('source')
-      return activate(last === 'group' ? 'group' : recent && last === 'file' ? 'file' : 'demo')
+      return activate(
+        last === 'batch' ? 'batch' : last === 'group' ? 'group' : recent && last === 'file' ? 'file' : 'demo',
+      )
     }
     case 'peek':
       return Promise.all(arg.map(preview))
+    case 'batchOpen':
     case 'open': {
       stopAudit()
       let prev = -1
-      const dataset = await readDataset(arg.files, arg.maps, (n) => {
+      function notify(n: number) {
         if (prev !== n) {
           postMessage({ id, progress: n })
           prev = n
         }
-      })
+      }
+      const dataset =
+        cmd === 'batchOpen' ? await readBatches(arg, notify) : await readDataset(arg.files, arg.maps, notify)
       const next = { key: 'import-' + Date.now(), name: dataset.name }
       if (db)
         try {
@@ -335,35 +371,12 @@ async function handle({ id, cmd, arg }: Message) {
       }
       return result
     }
-    case 'group': {
-      const src = data.rows.find((r) => r.id === arg.id)?.group
-      if (!src || project !== arg.project) throw Error('样本组已切换')
-      const k = key + '-resolved-' + arg.id
-      const before: History = (await get(k)) ?? emptyHistory()
-      const history = arg.command ? advance(before, arg.command) : before
-      const result = groupReview(src, history)
-      if (history !== before) await put(k, history)
-      if (position !== arg.id) {
-        position = arg.id
-        await put(key + '-pos', position)
-      }
-      return { ...result, persistent: !!db }
-    }
-    case 'groupExport': {
-      if (!info.groups || project !== arg.project) throw Error('样本组已切换')
-      const parts: BlobPart[] = []
-      for (const row of data.rows) {
-        if (arg.id && row.id !== arg.id) continue
-        const history: History = (await get(key + '-resolved-' + row.id)) ?? emptyHistory()
-        const out = arg.log
-          ? { id: row.id, edits: history.past }
-          : resolveGroup(row.group!.original, history.past)
-        if (parts.length) parts.push(',\n')
-        parts.push(JSON.stringify(out, null, 2))
-      }
-      if (!parts.length) throw Error('未知样本组')
-      return new Blob(arg.id ? parts : ['[\n', ...parts, '\n]'], { type: 'application/json;charset=utf-8' })
-    }
+    case 'group':
+      return requireBatch(arg.project).visit(arg.id, arg.command)
+    case 'batchChange':
+      return requireBatch(arg.project).change(arg.action)
+    case 'groupExport':
+      return requireBatch(arg.project).export(arg.mode ?? 'groups', arg.id)
     case 'graph':
       return graph(cases, pair, arg.id, arg.cross)
     case 'query':

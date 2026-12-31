@@ -1,5 +1,6 @@
-import { useState, type CSSProperties } from 'react'
+import { useState, useRef, useLayoutEffect, type CSSProperties } from 'react'
 import { ArrowUpRight, GitFork, GitMerge, Layers3, Search, TriangleAlert } from 'lucide-react'
+import { ignoreShortcut } from '../core/batch'
 import { segment } from '../core/align'
 import { reasons, pending, type GroupEdit } from '../core/groupEdit'
 import type { GroupReview } from '../core/groupReview'
@@ -7,6 +8,23 @@ import type { Group, Cluster } from '../core/groups'
 import type { Inspect, VersionKey } from './GroupWorkspace'
 import { Select, ink } from './common'
 
+function useBoardKey(fn: (key: string) => void) {
+  useLayoutEffect(() => {
+    const listener = (e: KeyboardEvent) => {
+      if (
+        e.ctrlKey ||
+        e.metaKey ||
+        e.repeat ||
+        ignoreShortcut(e) ||
+        document.querySelector('dialog[open],.queue-shade')
+      )
+        return
+      fn(e.key.toLowerCase())
+    }
+    window.addEventListener('keydown', listener)
+    return () => window.removeEventListener('keydown', listener)
+  })
+}
 type Props = {
   data: GroupReview
   version: VersionKey
@@ -45,6 +63,11 @@ function Documents({
   subset: string[]
 }) {
   const [doc, setDoc] = useState('')
+  useBoardKey((key) => {
+    if (key !== '[' && key !== ']') return
+    const options = ['', ...g.docs.map((d) => d.id)]
+    setDoc((d) => options[(options.indexOf(d) + (key === '[' ? -1 : 1) + options.length) % options.length])
+  })
   return (
     <>
       <div className="g-row doc-tabs">
@@ -142,8 +165,17 @@ function SplitPanel({
   const ms = g.mentions.filter((m) => m.entity === c.id)
   const valid = subset.length > 0 && subset.length < ms.length
   const enabled = valid && queue.every((q) => confirm[q.key])
+  const splitRef = useRef<HTMLDivElement>(null)
+  useBoardKey((key) => {
+    if (key !== 's' || busy || !editable) return
+    if (enabled) apply({ kind: 'split', source: c.id, members: subset, name, reason, confirm })
+    else {
+      const missing = valid ? '.manual-bind select' : '.member-list input:not(:disabled)'
+      splitRef.current?.querySelector<HTMLElement>(missing)?.focus()
+    }
+  })
   return (
-    <div className="split scroll">
+    <div className="split scroll" ref={splitRef}>
       <header className="g-row">
         <h2>提及归属</h2>
         <span className="mono" style={{ color }}>
@@ -239,6 +271,7 @@ function SplitPanel({
           )}
           <button
             className="btn primary"
+            title="拆分选中提及 (S)"
             disabled={!enabled || busy}
             onClick={() => apply({ kind: 'split', source: c.id, members: subset, name, reason, confirm })}
           >
@@ -288,6 +321,12 @@ export function ClusterBoard({ data, version, setVersion, busy, apply, initial, 
           : true) &&
       [c.id, c.name, ...c.aliases].join(' ').toLowerCase().includes(query.toLowerCase().trim()),
   )
+  const clusterItems = useRef<HTMLDivElement>(null)
+  useBoardKey((key) => {
+    if (key !== 'm' || !editable || busy) return
+    if (merge.length >= 2) commit({ kind: 'merge', ids: merge })
+    else clusterItems.current?.querySelector<HTMLInputElement>('input:not(:checked)')?.focus()
+  })
   const total = data.history.past.length
   const last = data.history.past.at(-1)
   function commit(edit: GroupEdit) {
@@ -336,7 +375,7 @@ export function ClusterBoard({ data, version, setVersion, busy, apply, initial, 
             ))}
           </div>
         </div>
-        <div className="cluster-items scroll">
+        <div className="cluster-items scroll" ref={clusterItems}>
           {visible.map((node) => {
             const docs = new Set(g.mentions.filter((m) => m.entity === node.id).map((m) => m.doc))
             const names = node.aliases.filter((a) => a !== node.name)
@@ -389,6 +428,7 @@ export function ClusterBoard({ data, version, setVersion, busy, apply, initial, 
             )}
             <button
               className={'btn ' + (merge.length >= 2 ? 'primary' : '')}
+              title="合并勾选的实体簇 (M)"
               disabled={busy || merge.length < 2}
               onClick={() => commit({ kind: 'merge', ids: merge })}
             >

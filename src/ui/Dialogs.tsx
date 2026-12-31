@@ -10,6 +10,8 @@ import {
   ShieldCheck,
   Upload,
 } from 'lucide-react'
+import { BatchImport, lanesFromDrop } from './BatchImport'
+import { readDrop, type DropSelection } from './drop'
 import type { Info, Source } from '../rpc'
 import { rpc } from '../client'
 import type { Key, Preview } from '../core/import'
@@ -40,9 +42,10 @@ export function ImportDialog({
   info: Info
   finish: (v: Info) => void
   close: Close
-  drop?: File[]
+  drop?: DropSelection
 }) {
   const ref = useRef<HTMLInputElement>(null)
+  const [batch, setBatch] = useState<File[][]>()
   const [files, setFiles] = useState<File[]>([])
   const [items, setItems] = useState<Preview[]>([])
   const [active, setActive] = useState(0)
@@ -62,10 +65,25 @@ export function ImportDialog({
       setBusy(false)
     }
   }
+  function receive(drop: DropSelection) {
+    if (drop.folders || drop.files.length > 2) {
+      try {
+        setBatch(lanesFromDrop(drop))
+        setItems([])
+        setError('')
+      } catch (e) {
+        setError((e as Error).message)
+      }
+    } else peek(drop.files)
+  }
   function peek(pick: File[]) {
     if (!pick.length || busy) return
     void work(async () => {
-      if (pick.length > 2) throw Error('每次请选择 1 或 2 个文件')
+      if (pick.length > 2) {
+        setBatch([pick])
+        setItems([])
+        return
+      }
       const previews = await rpc('peek', pick)
       const reverse =
         previews.length === 2 &&
@@ -78,7 +96,7 @@ export function ImportDialog({
     })
   }
   useEffect(() => {
-    if (drop) peek(drop)
+    if (drop) receive(drop)
   }, [drop])
   function update(k: Key | 'utf16', v: string | boolean) {
     setItems(items.map((it, i) => (i === active ? { ...it, map: { ...it.map, [k]: v } } : it)))
@@ -100,200 +118,247 @@ export function ImportDialog({
         onDrop={(e) => {
           e.stopPropagation()
           e.preventDefault()
-          peek([...e.dataTransfer.files])
+          if (!busy)
+            void readDrop(e.dataTransfer)
+              .then(receive)
+              .catch((e) => setError(e.message))
         }}
       >
-        <input
-          hidden
-          type="file"
-          ref={ref}
-          accept=".json,.jsonl,.csv"
-          multiple
-          onChange={(e) => {
-            peek([...(e.target.files ?? [])])
-            e.target.value = ''
-          }}
-        />
-        {!item ? (
-          <>
-            <button className="drop-zone" disabled={busy} onClick={() => ref.current?.click()}>
-              <Upload size={26} />
-              <b>拖入文件或点击选择</b>
-              <span>JSONL、JSON、CSV　·　UTF-8</span>
-            </button>
-            <p>
-              单文档支持实体与关系标注。多文档 Group JSON
-              保留整组文档、实体簇与证据。可导入一份原图或两份对照图。
-            </p>
-            <div className="local-hint">
-              <ShieldCheck size={16} />
-              在浏览器内导入和保存，AI 预审需单独启用
-            </div>
-            <button disabled={busy} className="group-entry" onClick={() => load('group')}>
-              <Network size={17} /> 多文档同名混淆演示（3 篇短文）
-              <ArrowRight size={16} />
-            </button>
-            <button disabled={busy} className="project-link" onClick={() => load('demo')}>
-              <Database size={17} />
-              专利与石油地质 · 示例 40 条 <ArrowRight size={16} />
-            </button>
-            {info.previous && (
-              <button disabled={busy} className="project-link" onClick={() => load('file')}>
-                <FolderOpen size={17} />
-                <span className="truncate">{info.previous}</span>
-                <ArrowRight size={16} />
-              </button>
-            )}
-          </>
+        {batch ? (
+          <BatchImport
+            initial={batch}
+            busy={busy}
+            previous={info.previous}
+            back={() => {
+              setBatch(undefined)
+              setError('')
+            }}
+            run={(plan) => void work(async () => finish(await rpc('batchOpen', plan, setProgress)))}
+          />
         ) : (
           <>
-            <div className="files flex gap-2">
-              {items.map((p, i) => (
-                <button
-                  key={i}
-                  className={'btn truncate ' + (i === active ? 'lit' : '')}
-                  onClick={() => setActive(i)}
-                >
-                  {i ? 'B' : 'A'}　{p.name}
+            <input
+              hidden
+              type="file"
+              ref={ref}
+              accept=".json,.jsonl,.csv"
+              multiple
+              onChange={(e) => {
+                peek([...(e.target.files ?? [])])
+                e.target.value = ''
+              }}
+            />
+            {!item ? (
+              <>
+                <button className="drop-zone" disabled={busy} onClick={() => ref.current?.click()}>
+                  <Upload size={26} />
+                  <b>拖入文件或点击选择</b>
+                  <span>JSONL、JSON、CSV　·　UTF-8</span>
                 </button>
-              ))}
-            </div>
-            <div className="preset-block">
-              <span>导入预设</span>
-              <Select
-                aria-label="导入预设"
-                value={item.map.preset}
-                onChange={(e) => {
-                  const map = template(e.target.value as Preset, item.base, item.keys)
-                  setItems(items.map((it, i) => (i === active ? { ...it, map } : it)))
-                }}
-              >
-                {Object.entries(presets)
-                  .filter(([k]) => k !== 'zeshel' || item.map.preset === 'zeshel')
-                  .map(([k, v]) => (
-                    <option key={k} value={k}>
-                      {v}
-                    </option>
-                  ))}
-              </Select>
-              <span className="preset-note">
-                {item.map.preset === 'group'
-                  ? '按样本组审校，保留原图结构'
-                  : item.map.preset === 'zeshel'
-                    ? item.map.pred
-                      ? '使用显式预测'
-                      : '按检索排名取 Top-1'
-                    : item.keys.includes('documents')
-                      ? '按文档拆分，保留证据'
-                      : '自动匹配，可手动调整'}
-              </span>
-            </div>
-            <div className="mapping grid gap-5">
-              {item.map.preset === 'group' ? (
-                <section className="group-import">
-                  <h3>多文档图谱</h3>
-                  <p>
-                    {item.keys.includes('proposed_reference')
-                      ? 'proposed_reference · 实体、提及与关系'
-                      : 'graph + evidence · 节点、三元组与证据'}
-                  </p>
-                  <p>按 group_id / sample_id 配对。用文档 ID 和码点偏移对齐提及，提及 ID 用于补充匹配。</p>
-                  {items.length === 2 ? (
-                    <>
-                      <p>A 为参照图，B 为待修图。导出沿用 B 的结构。</p>
-                      <button
-                        className="btn"
-                        disabled={busy}
-                        onClick={() => {
-                          setFiles([...files].reverse())
-                          setItems([...items].reverse())
-                          setActive(1 - active)
-                        }}
-                      >
-                        交换 A / B
-                      </button>
-                    </>
-                  ) : (
-                    <p>单图可直接拆合。需计算聚类指标时，请同时选中两份文件。</p>
-                  )}
-                </section>
-              ) : (
-                <div>
-                  <h3>字段映射</h3>
-                  <div className="grid grid-cols-2 gap-2">
-                    {fields.map(([k, name], i) => (
-                      <label key={k}>
-                        {item.map.preset === 'zeshel'
-                          ? k === 'entities'
-                            ? '候选数组'
-                            : k === 'gold'
-                              ? '标准实体 ID'
-                              : k === 'pred'
-                                ? '预测 ID（可选）'
-                                : name
-                          : name}
-                        <input
-                          list={i < 4 ? 'keys' : 'fields'}
-                          value={item.map[k]}
-                          placeholder={k}
-                          onChange={(e) => update(k, e.target.value)}
-                        />
-                      </label>
-                    ))}
-                  </div>
-                  <datalist id="keys">
-                    {item.keys.map((k) => (
-                      <option key={k} value={k} />
-                    ))}
-                  </datalist>
-                  <datalist id="fields">
-                    {item.fields.map((k) => (
-                      <option key={k} value={k} />
-                    ))}
-                  </datalist>
-                  <label className="check">
-                    <input
-                      type="checkbox"
-                      checked={item.map.utf16}
-                      onChange={(e) => update('utf16', e.target.checked)}
-                    />
-                    偏移使用 UTF-16 单元
-                  </label>
+                <p>
+                  单文档支持实体与关系标注。多文档 Group JSON
+                  保留整组文档、实体簇与证据。可导入一份原图或两份对照图。
+                </p>
+                <button
+                  className="btn batch-open"
+                  disabled={busy}
+                  onClick={() => {
+                    setError('')
+                    setBatch([[]])
+                  }}
+                >
+                  <FolderOpen size={16} />
+                  批量文件与文件夹
+                </button>
+                <div className="local-hint">
+                  <ShieldCheck size={16} />
+                  在浏览器内导入和保存，AI 预审需单独启用
                 </div>
-              )}
-              <div className="preview">
-                <h3>首条记录</h3>
-                <pre>{item.example}</pre>
-                {item.map.preset !== 'group' && (
-                  <p>
-                    支持点号路径。偏移默认为 Unicode 码点，起点从 0 开始，终点不包含在内。
-                    {files.length === 2
-                      ? '每份文件取一个版本。若同时映射 gold、pred，优先取 gold。'
-                      : 'gold / pred 可直接映射到实体数组或标注对象。'}
-                  </p>
+                <button disabled={busy} className="group-entry" onClick={() => load('group')}>
+                  <Network size={17} /> 多文档同名混淆演示（3 篇短文）
+                  <ArrowRight size={16} />
+                </button>
+                <button disabled={busy} className="batch-entry" onClick={() => load('batch')}>
+                  <Database size={17} />
+                  批量演练 · 60 组<ArrowRight size={16} />
+                </button>
+                <button disabled={busy} className="project-link" onClick={() => load('demo')}>
+                  <Database size={17} />
+                  专利与石油地质 · 示例 40 条 <ArrowRight size={16} />
+                </button>
+                {info.previous && (
+                  <button disabled={busy} className="project-link" onClick={() => load('file')}>
+                    <FolderOpen size={17} />
+                    <span className="truncate">{info.previous}</span>
+                    <ArrowRight size={16} />
+                  </button>
                 )}
-              </div>
-            </div>
-            {info.previous && (
-              <p className="warn">新导入将替换上次导入的数据与审核记录。请先导出需保留的内容。</p>
+              </>
+            ) : (
+              <>
+                {files.length === 2 && items.every((p) => p.map.preset === 'group') && (
+                  <button
+                    className="btn"
+                    onClick={() => {
+                      setBatch([files])
+                      setItems([])
+                      setError('')
+                    }}
+                  >
+                    按同一批导入两个文件
+                  </button>
+                )}
+                <div className="files flex gap-2">
+                  {items.map((p, i) => (
+                    <button
+                      key={i}
+                      className={'btn truncate ' + (i === active ? 'lit' : '')}
+                      onClick={() => setActive(i)}
+                    >
+                      {i ? 'B' : 'A'}　{p.name}
+                    </button>
+                  ))}
+                </div>
+                <div className="preset-block">
+                  <span>导入预设</span>
+                  <Select
+                    aria-label="导入预设"
+                    value={item.map.preset}
+                    onChange={(e) => {
+                      const map = template(e.target.value as Preset, item.base, item.keys)
+                      setItems(items.map((it, i) => (i === active ? { ...it, map } : it)))
+                    }}
+                  >
+                    {Object.entries(presets)
+                      .filter(([k]) => k !== 'zeshel' || item.map.preset === 'zeshel')
+                      .map(([k, v]) => (
+                        <option key={k} value={k}>
+                          {v}
+                        </option>
+                      ))}
+                  </Select>
+                  <span className="preset-note">
+                    {item.map.preset === 'group'
+                      ? '按样本组审校，保留原图结构'
+                      : item.map.preset === 'zeshel'
+                        ? item.map.pred
+                          ? '使用显式预测'
+                          : '按检索排名取 Top-1'
+                        : item.keys.includes('documents')
+                          ? '按文档拆分，保留证据'
+                          : '自动匹配，可手动调整'}
+                  </span>
+                </div>
+                <div className="mapping grid gap-5">
+                  {item.map.preset === 'group' ? (
+                    <section className="group-import">
+                      <h3>多文档图谱</h3>
+                      <p>
+                        {item.keys.includes('proposed_reference')
+                          ? 'proposed_reference · 实体、提及与关系'
+                          : 'graph + evidence · 节点、三元组与证据'}
+                      </p>
+                      <p>
+                        按 group_id / sample_id 配对。用文档 ID 和码点偏移对齐提及，提及 ID 用于补充匹配。
+                      </p>
+                      {items.length === 2 ? (
+                        <>
+                          <p>A 为参照图，B 为待修图。导出沿用 B 的结构。</p>
+                          <button
+                            className="btn"
+                            disabled={busy}
+                            onClick={() => {
+                              setFiles([...files].reverse())
+                              setItems([...items].reverse())
+                              setActive(1 - active)
+                            }}
+                          >
+                            交换 A / B
+                          </button>
+                        </>
+                      ) : (
+                        <p>单图可直接拆合。需计算聚类指标时，请同时选中两份文件。</p>
+                      )}
+                    </section>
+                  ) : (
+                    <div>
+                      <h3>字段映射</h3>
+                      <div className="grid grid-cols-2 gap-2">
+                        {fields.map(([k, name], i) => (
+                          <label key={k}>
+                            {item.map.preset === 'zeshel'
+                              ? k === 'entities'
+                                ? '候选数组'
+                                : k === 'gold'
+                                  ? '标准实体 ID'
+                                  : k === 'pred'
+                                    ? '预测 ID（可选）'
+                                    : name
+                              : name}
+                            <input
+                              list={i < 4 ? 'keys' : 'fields'}
+                              value={item.map[k]}
+                              placeholder={k}
+                              onChange={(e) => update(k, e.target.value)}
+                            />
+                          </label>
+                        ))}
+                      </div>
+                      <datalist id="keys">
+                        {item.keys.map((k) => (
+                          <option key={k} value={k} />
+                        ))}
+                      </datalist>
+                      <datalist id="fields">
+                        {item.fields.map((k) => (
+                          <option key={k} value={k} />
+                        ))}
+                      </datalist>
+                      <label className="check">
+                        <input
+                          type="checkbox"
+                          checked={item.map.utf16}
+                          onChange={(e) => update('utf16', e.target.checked)}
+                        />
+                        偏移使用 UTF-16 单元
+                      </label>
+                    </div>
+                  )}
+                  <div className="preview">
+                    <h3>首条记录</h3>
+                    <pre>{item.example}</pre>
+                    {item.map.preset !== 'group' && (
+                      <p>
+                        支持点号路径。偏移默认为 Unicode 码点，起点从 0 开始，终点不包含在内。
+                        {files.length === 2
+                          ? '每份文件取一个版本。若同时映射 gold、pred，优先取 gold。'
+                          : 'gold / pred 可直接映射到实体数组或标注对象。'}
+                      </p>
+                    )}
+                  </div>
+                </div>
+                {info.previous && (
+                  <p className="warn">新导入将替换上次导入的数据与审核记录。请先导出需保留的内容。</p>
+                )}
+                <div className="dialog-actions">
+                  <button className="btn" disabled={busy} onClick={() => ref.current?.click()}>
+                    重新选择
+                  </button>
+                  <button
+                    className="btn primary"
+                    disabled={busy}
+                    onClick={() =>
+                      void work(async () =>
+                        finish(await rpc('open', { files, maps: items.map((p) => p.map) }, setProgress)),
+                      )
+                    }
+                  >
+                    <Check size={16} />
+                    开始审校
+                  </button>
+                </div>
+              </>
             )}
-            <div className="dialog-actions">
-              <button className="btn" disabled={busy} onClick={() => ref.current?.click()}>
-                重新选择
-              </button>
-              <button
-                className="btn primary"
-                disabled={busy}
-                onClick={() =>
-                  void work(async () =>
-                    finish(await rpc('open', { files, maps: items.map((p) => p.map) }, setProgress)),
-                  )
-                }
-              >
-                <Check size={16} />
-                开始审校
-              </button>
-            </div>
           </>
         )}
         {busy && (

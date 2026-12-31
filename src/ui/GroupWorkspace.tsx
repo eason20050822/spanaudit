@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useLayoutEffect, useState } from 'react'
 import {
   ArrowRight,
   Braces,
@@ -7,15 +7,23 @@ import {
   CloudOff,
   Database,
   Files,
+  List,
+  Keyboard,
+  CheckCheck,
+  Flag,
+  MessageSquare,
+  Package,
   History,
   Network,
   Redo2,
   Undo2,
 } from 'lucide-react'
+import { BatchQueue, MarkDialog } from './BatchQueue'
+import { useGroupQueue } from './useGroupQueue'
+import { ignoreShortcut, statusText, causes, startFilter } from '../core/batch'
+import type { DownloadMode } from '../core/batchSession'
 import type { Info } from '../rpc'
 import { rpc } from '../client'
-import type { Command } from '../core/groupEdit'
-import type { GroupReview } from '../core/groupReview'
 import { Dialog, Select } from './common'
 import { ClusterBoard } from './ClusterBoard'
 import { GroupGraph } from './GroupGraph'
@@ -32,56 +40,95 @@ type Props = {
   close: () => void
   modal: boolean
 }
-type Result = GroupReview & { persistent: boolean }
-
 export function GroupWorkspace({ info, metrics, review, exportOpen, close, modal }: Props) {
   const ids = info.groups!
-  const [data, setData] = useState<Result>()
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
   const [inspect, setInspect] = useState<Inspect>()
   const [graph, setGraph] = useState(false)
   const [version, setVersion] = useState<VersionKey>('current')
-  const index = ids.indexOf(data?.current.id ?? '')
+  const [panel, setPanel] = useState<'note' | 'help' | ''>('')
+  const [showQueue, setQueue] = useState(ids.length > 1 && window.innerWidth >= 1320)
+  const [downloading, setDownloading] = useState(false)
+  const {
+    snapshot,
+    visible,
+    filter,
+    load,
+    change,
+    markActive,
+    step,
+    locate,
+    error,
+    setError,
+    data,
+    persistent,
+    busy: loading,
+  } = useGroupQueue(info, (result, command, target) => {
+    setInspect(undefined)
+    if (target) jump(target, !!result.history.past.length)
+    else if (!command) setVersion('current')
+  })
+  const busy = loading || downloading
+  const id = data?.current.id ?? ''
+  const row = snapshot.rows.find((r) => r.id === id)
+  const index = visible.findIndex((r) => r.id === id)
   const history = data?.history
-  const editable = !metrics && !graph && version === 'current'
-  async function load(id: string, command?: Command, target?: Inspect) {
-    if (!id || busy) return
-    setError('')
-    setBusy(true)
-    try {
-      const result = await rpc('group', { id, project: info.project, command })
-      setData(result)
-      setInspect(undefined)
-      if (target) jump(target, !!result.history.past.length)
-      else if (!command) setVersion('current')
-    } catch (e) {
-      setError((e as Error).message)
-    } finally {
-      setBusy(false)
+  const editable = !metrics && (graph || version === 'current')
+  const [compact, setCompact] = useState(window.innerWidth < 1320)
+  useLayoutEffect(() => {
+    const media = window.matchMedia('(max-width:1319px)')
+    const resize = () => {
+      setCompact(media.matches)
+      if (media.matches) setQueue(false)
     }
-  }
-  useEffect(() => {
-    void load(ids.includes(info.position) ? info.position : ids[0])
+    media.addEventListener('change', resize)
+    return () => media.removeEventListener('change', resize)
   }, [])
-  useEffect(() => {
+  const shade = showQueue && compact
+  function showClusters() {
+    setGraph(false)
+    setInspect(undefined)
+    setVersion('current')
+    review()
+  }
+  function showGraph() {
+    setGraph(true)
+    setInspect(undefined)
+    review()
+  }
+  useLayoutEffect(() => {
     function shortcut(e: KeyboardEvent) {
-      if (
-        modal ||
-        busy ||
-        e.isComposing ||
-        (e.target as Element)?.closest('input,select,textarea,[contenteditable]')
-      )
+      if (e.key === 'Escape' && shade && !modal && !panel) {
+        setQueue(false)
         return
-      const key = e.key.toLowerCase()
+      }
+      if (modal || panel || ignoreShortcut(e) || !data) return
+      const k = e.key.toLowerCase()
       if (e.ctrlKey || e.metaKey) {
-        if ((key === 'z' || key === 'y') && editable) {
+        if ((k === 'z' || k === 'y') && editable) {
           e.preventDefault()
-          const redo = key === 'y' || e.shiftKey
-          if (redo ? history?.future.length : history?.past.length)
-            void load(ids[index], redo ? 'redo' : 'undo')
+          const redo = k === 'y' || e.shiftKey
+          if (!busy && (redo ? history?.future.length : history?.past.length))
+            void load(id, redo ? 'redo' : 'undo')
         }
-      } else if (key === 'j' || key === 'k') void load(ids[index + (key === 'j' ? 1 : -1)])
+        return
+      }
+      if (k === 'j' || k === 'k') {
+        e.preventDefault()
+        step(k === 'j' ? 1 : -1)
+        return
+      }
+      if (e.repeat) return
+      if (!metrics && !downloading && !shade && (k === 'a' || k === 'x')) {
+        e.preventDefault()
+        markActive({ status: k === 'a' ? 'approved' : 'flagged' })
+        return
+      }
+      if (busy) return
+      if (k === '?') setPanel('help')
+      if (k === 'g') graph && !metrics ? showClusters() : showGraph()
+      if (metrics || index < 0) return
+
+      if (k === 'n') setPanel('note')
     }
     window.addEventListener('keydown', shortcut)
     return () => window.removeEventListener('keydown', shortcut)
@@ -92,19 +139,24 @@ export function GroupWorkspace({ info, metrics, review, exportOpen, close, modal
     setVersion(to.baseline && changed ? 'original' : 'current')
     review()
   }
-  async function download(all: boolean, log: boolean) {
+  async function download(mode: DownloadMode, all = false) {
     if (!data || busy) return
-    setBusy(true)
+    setDownloading(true)
     try {
-      const id = all ? undefined : data.current.id
-      const blob = await rpc('groupExport', { project: info.project, id, log })
-      saveDownload(blob, log ? '拆合记录.json' : all ? '全部样本组.json' : '清洗后图谱.json')
+      const blob = await rpc('groupExport', { project: info.project, id: all ? undefined : id, mode })
+      const name = {
+        log: '拆合记录.json',
+        groups: all ? '全部样本组.json' : '清洗后图谱.json',
+        review: 'review.json',
+        zip: 'SpanAudit-review.zip',
+      }[mode]
+      saveDownload(blob, name)
       close()
     } catch (e) {
       setError((e as Error).message)
       close()
     } finally {
-      setBusy(false)
+      setDownloading(false)
     }
   }
   if (!data)
@@ -118,29 +170,43 @@ export function GroupWorkspace({ info, metrics, review, exportOpen, close, modal
   return (
     <section className="group-work">
       <div className="group-nav">
+        <button
+          className={'btn queue-toggle ' + (showQueue ? 'lit' : '')}
+          aria-label="组队列"
+          aria-pressed={showQueue}
+          title="组队列"
+          onClick={() => setQueue(!showQueue)}
+        >
+          <List size={16} />
+          <span>队列</span>
+        </button>
         <div className="group-name">
           <div className="g-kicker">多文档图谱　/　{ids.length} 组</div>
           <h1 title={info.name}>{info.name}</h1>
         </div>
         <div className="g-row group-picker">
-          <button
-            aria-label="上一组"
-            className="icon"
-            disabled={busy || index <= 0}
-            onClick={() => load(ids[index - 1])}
-          >
+          <button aria-label="上一组" className="icon" disabled={busy || index <= 0} onClick={() => step(-1)}>
             <ChevronLeft size={17} />
           </button>
-          <Select aria-label="样本组" disabled={busy} value={g.id} onChange={(e) => load(e.target.value)}>
-            {ids.map((id) => (
+          <Select
+            aria-label="样本组"
+            disabled={busy || !visible.length}
+            value={g.id}
+            onChange={(e) => {
+              void load(e.target.value)
+              e.target.blur()
+            }}
+          >
+            {!visible.length && <option value={id}>无匹配</option>}
+            {visible.map(({ id }) => (
               <option key={id}>{id}</option>
             ))}
           </Select>
           <button
             aria-label="下一组"
             className="icon"
-            disabled={busy || index + 1 >= ids.length}
-            onClick={() => load(ids[index + 1])}
+            disabled={busy || index < 0 || index + 1 >= visible.length}
+            onClick={() => step(1)}
           >
             <ChevronRight size={17} />
           </button>
@@ -171,9 +237,17 @@ export function GroupWorkspace({ info, metrics, review, exportOpen, close, modal
           </button>
         </div>
         <div className="g-row g-commands">
-          <span className={data.persistent ? 'muted' : 'warn'}>
-            {data.persistent ? <Database size={13} /> : <CloudOff size={14} />}
-            {busy ? '保存中…' : data.persistent ? '已存本机' : '仅本次会话'}
+          <button
+            className="icon group-help"
+            aria-label="多文档快捷键"
+            title="多文档快捷键 (?)"
+            onClick={() => setPanel('help')}
+          >
+            <Keyboard size={17} />
+          </button>
+          <span className={persistent ? 'muted' : 'warn'}>
+            {persistent ? <Database size={13} /> : <CloudOff size={14} />}
+            {busy ? '保存中…' : persistent ? '已存本机' : '仅本次会话'}
           </span>
           {!metrics && (
             <>
@@ -204,34 +278,132 @@ export function GroupWorkspace({ info, metrics, review, exportOpen, close, modal
           {error}　×
         </button>
       )}
-      {metrics ? (
-        <GroupMetrics
-          key={g.id}
-          data={data}
-          jump={jump}
-          names={info.names}
-          project={ids.length > 1 ? info.project : undefined}
-          locate={(id, t) => void load(id, undefined, t)}
-        />
-      ) : graph ? (
-        <GroupGraph key={g.id} data={data} initial={inspect} names={info.names} />
-      ) : (
-        <ClusterBoard
-          key={JSON.stringify([g.id, version, history?.past.length])}
-          data={data}
-          version={version}
-          initial={inspect}
-          setVersion={(v) => {
-            setVersion(v)
-            setInspect(undefined)
+      <div className={'batch-stage ' + (showQueue ? 'expanded' : '')}>
+        {showQueue && (
+          <>
+            {shade && (
+              <button className="queue-shade" aria-label="关闭组队列" onClick={() => setQueue(false)} />
+            )}
+            <BatchQueue
+              snapshot={snapshot}
+              visible={visible}
+              current={id}
+              busy={busy}
+              filter={filter}
+              change={change}
+              pick={(i) => {
+                void load(i)
+                if (shade) setQueue(false)
+              }}
+              close={() => setQueue(false)}
+            />
+          </>
+        )}
+        <div className="batch-content">
+          {index < 0 && !metrics ? (
+            <div className="batch-clear">
+              <p>当前筛选没有匹配的组</p>
+              <button className="btn" onClick={() => filter(startFilter)}>
+                查看全部组
+              </button>
+            </div>
+          ) : metrics ? (
+            <GroupMetrics
+              key={g.id}
+              data={data}
+              jump={jump}
+              names={info.names}
+              project={ids.length > 1 ? info.project : undefined}
+              locate={locate}
+            />
+          ) : graph ? (
+            <GroupGraph key={g.id} data={data} initial={inspect} names={info.names} />
+          ) : (
+            <ClusterBoard
+              key={JSON.stringify([g.id, version, history?.past.length])}
+              data={data}
+              version={version}
+              initial={inspect}
+              setVersion={(v) => {
+                setVersion(v)
+                setInspect(undefined)
+              }}
+              busy={busy}
+              apply={(command) => void load(g.id, command)}
+              showGraph={() => {
+                setInspect(undefined)
+                setGraph(true)
+              }}
+            />
+          )}
+          {!metrics && row && index >= 0 && (
+            <div className="group-actions g-row">
+              <div className="g-row review-caption">
+                <span className={'status-badge ' + row.mark.status}>{statusText[row.mark.status]}</span>
+                {row.mark.reason && <span>{causes[row.mark.reason]}</span>}
+                {!!row.edits && <span className="accent">已精修</span>}
+                <span className="truncate muted" title={row.mark.note}>
+                  {row.mark.note || 'J / K 切组　[ / ] 切文档　G 关系'}
+                </span>
+              </div>
+              <div className="g-row">
+                <button className="btn" disabled={busy} onClick={() => setPanel('note')}>
+                  <MessageSquare size={15} />
+                  意见<kbd>N</kbd>
+                </button>
+                <button
+                  className={'btn ' + (row.mark.status === 'flagged' ? 'hold' : '')}
+                  disabled={busy}
+                  onClick={() => change([id], { status: 'flagged' })}
+                >
+                  <Flag size={14} />
+                  存疑<kbd>X</kbd>
+                </button>
+                <button
+                  className="btn primary"
+                  disabled={busy}
+                  onClick={() => change([id], { status: 'approved' })}
+                >
+                  <CheckCheck size={15} />
+                  本组通过<kbd>A</kbd>
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+      {panel === 'note' && row && (
+        <MarkDialog
+          id={id}
+          mark={row.mark}
+          close={() => setPanel('')}
+          save={(mark) => {
+            void change([id], mark)
+            setPanel('')
           }}
-          busy={busy}
-          apply={(command) => void load(g.id, command)}
-          showGraph={() => {
-            setInspect(undefined)
-            setGraph(true)
-          }}
         />
+      )}
+      {panel === 'help' && (
+        <Dialog title="多文档快捷键" onClose={() => setPanel('')}>
+          <div className="dialog-body shortcuts">
+            {Object.entries({
+              'J / K': '下一组 / 上一组',
+              '[ / ]': '上一文档 / 下一文档',
+              S: '拆分选中提及',
+              M: '合并选中实体簇',
+              G: '关系图与实体簇切换',
+              'Ctrl Z / Y': '撤销 / 重做',
+              A: '本组通过',
+              X: '标为存疑',
+              N: '填写组级原因和意见',
+            }).map(([key, label]) => (
+              <div key={key}>
+                <span>{label}</span>
+                <kbd>{key}</kbd>
+              </div>
+            ))}
+          </div>
+        </Dialog>
       )}
       {exportOpen && (
         <Dialog title="导出多文档图谱" onClose={close}>
@@ -239,7 +411,23 @@ export function GroupWorkspace({ info, metrics, review, exportOpen, close, modal
             <div className="muted">
               {g.id} · {changed ? 'Resolved Gold' : '原图'} · {g.docs.length} 篇文档
             </div>
-            <button className="export-card" disabled={busy} onClick={() => download(false, false)}>
+            <button className="export-card pack" disabled={busy} onClick={() => download('zip', true)}>
+              <Package />
+              <span>
+                <b>整批汇总包.zip</b>
+                <small>{ids.length} 组 · 修订 JSON、审核统计 Markdown 与 LaTeX 表</small>
+              </span>
+              <ArrowRight />
+            </button>
+            <button className="export-card" disabled={busy} onClick={() => download('review', true)}>
+              <Files />
+              <span>
+                <b>盲审修订 review.json</b>
+                <small>仅含本方图谱、结论与操作，用于双审对照</small>
+              </span>
+              <ArrowRight />
+            </button>
+            <button className="export-card" disabled={busy} onClick={() => download('groups')}>
               <Braces />
               <span>
                 <b>清洗后图谱.json</b>
@@ -248,7 +436,7 @@ export function GroupWorkspace({ info, metrics, review, exportOpen, close, modal
               <ArrowRight />
             </button>
             {ids.length > 1 && (
-              <button className="export-card" disabled={busy} onClick={() => download(true, false)}>
+              <button className="export-card" disabled={busy} onClick={() => download('groups', true)}>
                 <Files />
                 <span>
                   <b>全部样本组.json</b>
@@ -257,7 +445,7 @@ export function GroupWorkspace({ info, metrics, review, exportOpen, close, modal
                 <ArrowRight />
               </button>
             )}
-            <button className="export-card" disabled={busy} onClick={() => download(false, true)}>
+            <button className="export-card" disabled={busy} onClick={() => download('log')}>
               <History />
               <span>
                 <b>拆合记录.json</b>

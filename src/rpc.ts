@@ -1,12 +1,15 @@
+import type { BatchSnapshot, BatchRow } from './core/batch'
+import type { BatchAction, DownloadMode } from './core/batchSession'
 import type { AuditConfig, Progress } from './core/audit'
 import type { Graph } from './core/relations'
 import type { Filter, Pair, Metrics, Case, Review } from './core/types'
 import type { Mapping, Preview } from './core/import'
 import type { summary } from './core/query'
 
-export type Source = 'demo' | 'file' | 'group'
+export type Source = 'demo' | 'file' | 'group' | 'batch'
 export interface Info {
   groups?: string[]
+  batch?: BatchSnapshot
   project: string
   name: string
   names: string[]
@@ -41,12 +44,14 @@ export interface GroupStats {
   edge: [number, string?]
 }
 export type Action = {
+  batchOpen: [import('./core/batchImport').ImportPlan, Info]
+  batchChange: [{ project: string; action: BatchAction }, { snapshot: BatchSnapshot; persistent: boolean }]
   groupStats: [{ project: string; baseline: boolean }, GroupStats[]]
   group: [
     { id: string; project: string; command?: import('./core/groupEdit').Command },
-    import('./core/groupReview').GroupReview & { persistent: boolean },
+    import('./core/groupReview').GroupReview & { persistent: boolean; row: BatchRow },
   ]
-  groupExport: [{ project: string; id?: string; log?: boolean }, Blob]
+  groupExport: [{ project: string; id?: string; mode?: DownloadMode }, Blob]
   boot: [undefined, Info]
   peek: [File[], Preview[]]
   open: [{ files: File[]; maps: Mapping[] }, Info]
