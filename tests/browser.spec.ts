@@ -454,3 +454,19 @@ test('v2 关系与编辑截图', async ({ browser }) => {
   await page.screenshot({ path: 'docs/assets/editor.png' })
   await page.close()
 })
+
+test('首帧可操作，标题出现当帧即可用快捷键', async ({ page, context }) => {
+  await context.setOffline(true)
+  await page.addInitScript(() => {
+    const ready = new MutationObserver(() => {
+      if (!document.querySelector('.studio h1')) return
+      ready.disconnect()
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', bubbles: true, cancelable: true }))
+    })
+    ready.observe(document, { subtree: true, childList: true })
+  })
+  await page.goto(offline)
+  await expect(page.locator('h1')).toHaveText('PET-002')
+  await page.reload()
+  await expect(page.locator('h1')).toHaveText('PET-003')
+})

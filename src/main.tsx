@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ChartColumn, Download, ScanSearch, Keyboard, PanelsTopLeft, ShieldCheck, Upload } from 'lucide-react'
 import { defaults, idle } from './core/audit'
@@ -192,7 +192,8 @@ function App() {
       if (drafts.current.get(id) === text) drafts.current.delete(id)
     })
   }
-  useEffect(() => {
+  // Keep shortcuts in sync with the visible sample before Chromium paints the first frame.
+  useLayoutEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (e.key === 'Escape') {
         if (
