@@ -29,6 +29,7 @@ jobs:
       - run: npm test
       - run: npm run test:clusters
       - run: npm run test:agreement
+      - run: npm run test:diagnosis
       - run: npm run build
       - run: npm run build:offline
       - run: npx playwright install --with-deps --only-shell chromium

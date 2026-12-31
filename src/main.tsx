@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { localDefaults } from './ui/DiagnosisDialog'
 import { GroupWorkspace } from './ui/GroupWorkspace'
 import {
   Layers,
@@ -25,9 +26,10 @@ import { Queue } from './ui/Queue'
 import { Studio } from './ui/Studio'
 import './style.css'
 
-type Modal = 'ai' | 'import' | 'export' | 'help' | ''
+type Modal = 'diagnosis' | 'ai' | 'import' | 'export' | 'help' | ''
 function App() {
   const [config, setConfig] = useState(defaults)
+  const [local, setLocal] = useState(localDefaults)
   const [progress, setProgress] = useState(idle)
   const [info, setInfo] = useState<Info>()
   const [view, setView] = useState<View>()
@@ -104,6 +106,7 @@ function App() {
   }
   function finish(i: Info, keep = false) {
     setEditing(false)
+    setLocal(localDefaults)
     setProgress(idle)
     close()
     if (!keep) review()
@@ -317,14 +320,25 @@ function App() {
           <span
             className="privacy"
             title={
-              !info.groups && config.enabled
+              (info.groups ? local.enabled : config.enabled)
                 ? '模型请求仅在手动预审时发送'
                 : 'AI 关闭，数据仅在当前浏览器内处理'
             }
           >
             <ShieldCheck size={16} />
-            {!info.groups && config.enabled ? 'AI 已启用' : '本地运行'}
+            {(info.groups ? local.enabled : config.enabled) ? 'AI 已启用' : '本地运行'}
           </span>
+          {info.groups && (
+            <button
+              className={'btn audit-open ' + (local.enabled ? 'lit' : '')}
+              aria-label="本机冲突诊断"
+              title="本机冲突诊断"
+              onClick={() => setModal('diagnosis')}
+            >
+              <ScanSearch size={16} />
+              <span>冲突诊断</span>
+            </button>
+          )}
           {!info.groups && (
             <>
               <button
@@ -367,6 +381,9 @@ function App() {
           metrics={metrics}
           review={review}
           exportOpen={modal === 'export'}
+          diagnosisOpen={modal === 'diagnosis'}
+          local={local}
+          setLocal={setLocal}
           close={close}
           modal={!!modal}
         />

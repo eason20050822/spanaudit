@@ -16,6 +16,7 @@ import { decide } from './verdict'
 import { agreementZip } from './agreementExport'
 import { batchZip, handoff, type ExportItem } from './batchExport'
 import { advance, emptyHistory, resolveGroup, type Command, type History } from './groupEdit'
+import { diagnosticCases } from './diagnosticContext'
 import { groupReview } from './groupReview'
 import type { GroupSource } from './groups'
 import type { Sample } from './types'
@@ -101,6 +102,10 @@ export class BatchSession {
     }
     await this.port.write([this.state()])
     return { snapshot: this.snapshot(), persistent: this.port.persistent() }
+  }
+  diagnoses(id: string) {
+    const item = this.find(id)
+    return diagnosticCases(groupReview(item.source, item.history, item.plan))
   }
   async visit(id: string, command?: Command) {
     const item = this.find(id)

@@ -6,7 +6,9 @@ import { reasons, pending, type GroupEdit } from '../core/groupEdit'
 import type { GroupReview } from '../core/groupReview'
 import type { Group, Cluster } from '../core/groups'
 import type { Inspect, VersionKey } from './GroupWorkspace'
-import { Select, ink } from './common'
+import { causes, type Cause } from '../core/causes'
+import type { Prefill } from '../core/diagnosis'
+import { Dialog, Select, ink } from './common'
 
 function useBoardKey(fn: (key: string) => void) {
   useLayoutEffect(() => {
@@ -27,6 +29,7 @@ function useBoardKey(fn: (key: string) => void) {
 }
 type Props = {
   data: GroupReview
+  draft?: Prefill
   version: VersionKey
   setVersion: (s: VersionKey) => void
   busy: boolean
@@ -138,6 +141,7 @@ function Documents({
 }
 
 function SplitPanel({
+  draft,
   g,
   c,
   editable,
@@ -157,9 +161,12 @@ function SplitPanel({
   setSubset: (xs: string[]) => void
   alert: string
   color: string
+  draft?: Prefill
 }) {
   const [name, setName] = useState('')
-  const [reason, setReason] = useState<keyof typeof reasons | ''>('')
+  const [reason, setReason] = useState<keyof typeof reasons | ''>(
+    draft?.kind === 'split' && draft.source === c.id ? draft.reason : '',
+  )
   const [confirm, setConfirm] = useState<Record<string, string>>({})
   const queue = pending(g, c)
   const ms = g.mentions.filter((m) => m.entity === c.id)
@@ -285,7 +292,8 @@ function SplitPanel({
   )
 }
 
-export function ClusterBoard({ data, version, setVersion, busy, apply, initial, showGraph }: Props) {
+export function ClusterBoard({ data, version, setVersion, busy, apply, initial, showGraph, draft }: Props) {
+  const [proposed, setProposed] = useState<GroupEdit>()
   const g = data[version]!
   const editable = version === 'current'
   const flags = editable
@@ -295,14 +303,18 @@ export function ClusterBoard({ data, version, setVersion, busy, apply, initial, 
       : { over: [], under: [] }
   const colors = hues(g)
   const [selected, setSelected] = useState(
-    initial?.id || flags.over[0] || flags.under[0] || g.clusters[0]?.id,
+    (draft?.kind === 'merge' ? draft.ids[0] : draft?.source) ||
+      initial?.id ||
+      flags.over[0] ||
+      flags.under[0] ||
+      g.clusters[0]?.id,
   )
   const [filter, setFilter] = useState(
     initial?.kind === 'over' || initial?.kind === 'under' ? initial.kind : '',
   )
   const [query, setQuery] = useState('')
-  const [merge, setMerge] = useState<string[]>([])
-  const [subset, setSubset] = useState<string[]>([])
+  const [merge, setMerge] = useState<string[]>(draft?.kind === 'merge' ? draft.ids : [])
+  const [subset, setSubset] = useState<string[]>(draft?.kind === 'split' ? draft.members : [])
   const c = g.clusters.find((c) => c.id === selected) ?? g.clusters[0]
   function pick(id: string) {
     if (selected !== id) setSubset([])
@@ -330,6 +342,14 @@ export function ClusterBoard({ data, version, setVersion, busy, apply, initial, 
   const total = data.history.past.length
   const last = data.history.past.at(-1)
   function commit(edit: GroupEdit) {
+    if (draft) {
+      setProposed(edit.kind === 'merge' && draft.kind === 'merge' ? { ...edit, reason: draft.reason } : edit)
+      return
+    }
+    send(edit)
+  }
+  function send(edit: GroupEdit) {
+    setProposed(undefined)
     apply(edit)
     setMerge([])
     setFilter('')
@@ -339,6 +359,60 @@ export function ClusterBoard({ data, version, setVersion, busy, apply, initial, 
   }
   return (
     <div className="cluster-layout">
+      {proposed && (
+        <Dialog title="确认人工修订" onClose={() => setProposed(undefined)}>
+          <div className="dialog-body">
+            <div className="g-kicker">
+              {g.id} · {proposed.kind === 'merge' ? '合并' : '拆分'}
+            </div>
+            <h3>
+              {proposed.kind === 'merge'
+                ? '合并至 ' + proposed.ids[0]
+                : '移出 ' + proposed.source + ' · ' + (proposed.name || '自动命名')}
+            </h3>
+            <p>
+              {proposed.kind === 'merge'
+                ? proposed.ids.map((id) => id + ' · ' + g.clusters.find((c) => c.id === id)?.name).join(' + ')
+                : proposed.members
+                    .map((id) => {
+                      const m = g.mentions.find((m) => m.id === id)!
+                      return m.doc + ' / ' + m.id + ' · ' + m.surface
+                    })
+                    .join('、')}
+            </p>
+            {proposed.kind === 'merge' ? (
+              <label>
+                合并溯因
+                <Select
+                  aria-label="合并溯因"
+                  value={proposed.reason ?? ''}
+                  onChange={(e) =>
+                    setProposed({ ...proposed, reason: (e.target.value as Cause) || undefined })
+                  }
+                >
+                  <option value="">不指定原因</option>
+                  {Object.entries(causes).map(([key, value]) => (
+                    <option value={key} key={key}>
+                      {value}
+                    </option>
+                  ))}
+                </Select>
+              </label>
+            ) : (
+              proposed.reason && <p>冲突溯因　{reasons[proposed.reason]}</p>
+            )}
+            <p>仅在确认后修改实体簇及相关关系端点，支持撤销。</p>
+            <div className="dialog-actions">
+              <button className="btn" onClick={() => setProposed(undefined)}>
+                返回核对
+              </button>
+              <button className="btn primary" disabled={busy} onClick={() => send(proposed)}>
+                确认提交修订
+              </button>
+            </div>
+          </div>
+        </Dialog>
+      )}
       <section className="cluster-list">
         <div className="cluster-head">
           <header className="g-row">
@@ -489,6 +563,7 @@ export function ClusterBoard({ data, version, setVersion, busy, apply, initial, 
       </section>
       {c ? (
         <SplitPanel
+          draft={draft}
           key={c.id + '-' + total}
           g={g}
           c={c}

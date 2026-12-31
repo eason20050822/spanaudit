@@ -1,3 +1,4 @@
+import { requestDiagnosis } from './core/diagnosis'
 import { auditBatch, validate, idle, type Progress } from './core/audit'
 import { openDB, type IDBPDatabase } from 'idb'
 import { graph } from './core/relations'
@@ -237,7 +238,16 @@ function makeBlob(format: 'jsonl' | 'md') {
   })
 }
 
+let previewed: Action['diagnosticPreview'][1] | undefined
+let diagnosis: AbortController | undefined
+function cancelDiagnosis(discard: boolean) {
+  diagnosis?.abort()
+  diagnosis = undefined
+  if (discard) previewed = undefined
+}
 async function handle({ id, cmd, arg }: Message) {
+  if (['switch', 'boot', 'open', 'batchOpen', 'group', 'diagnosticPreview'].includes(cmd))
+    cancelDiagnosis(true)
   switch (cmd) {
     case 'boot': {
       try {
@@ -331,6 +341,25 @@ async function handle({ id, cmd, arg }: Message) {
       return activate(arg)
     case 'pair':
       return activate(source, arg)
+    case 'diagnosticPreview': {
+      const cases = requireBatch(arg.project).diagnoses(arg.id)
+      previewed = { ticket: id, cases }
+      return previewed
+    }
+    case 'cancelDiagnosis':
+      cancelDiagnosis(arg.discard)
+      return true
+    case 'diagnose': {
+      const ctx = previewed?.ticket === arg.ticket ? previewed.cases[arg.index]?.context : undefined
+      if (!ctx) throw Error('当前候选已变化，请重新预览')
+      if (diagnosis) throw Error('已有诊断进行中')
+      const job = (diagnosis = new AbortController())
+      try {
+        return await requestDiagnosis(ctx, arg.config, job.signal)
+      } finally {
+        if (diagnosis === job) diagnosis = undefined
+      }
+    }
     case 'auditStatus':
       return progress
     case 'cancelAudit': {
@@ -417,11 +446,16 @@ async function handle({ id, cmd, arg }: Message) {
 }
 let queue = Promise.resolve()
 self.onmessage = ({ data: msg }: MessageEvent<Message>) => {
-  queue = queue.then(async () => {
+  async function reply() {
     try {
       postMessage({ id: msg.id, value: await handle(msg) })
     } catch (err) {
       postMessage({ id: msg.id, error: (err as Error).message })
     }
+  }
+  queue = queue.then(() => {
+    // Network latency must never hold navigation, undo or a cancellation behind it.
+    const job = reply()
+    if (msg.cmd !== 'diagnose') return job
   })
 }

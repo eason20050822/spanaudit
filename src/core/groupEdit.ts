@@ -13,8 +13,9 @@ import {
   type Cluster,
 } from './groups'
 
+import { causes, type Cause } from './causes'
 export const reasons = {
-  IDENTITY_CONFLICT: '身份冲突',
+  ...causes,
   TYPE_CONFLICT: '类型冲突',
   TEMPORAL_CONFLICT: '时间冲突',
   SPATIAL_CONFLICT: '空间冲突',
@@ -30,7 +31,7 @@ export type GroupEdit =
       reason: keyof typeof reasons | ''
       confirm: Record<string, string>
     }
-  | { kind: 'merge'; ids: string[] }
+  | { kind: 'merge'; ids: string[]; reason?: Cause }
 export type DecisionEdit =
   | { kind: 'adopt'; unit: string; side: 'A' | 'B' }
   | { kind: 'custom' }

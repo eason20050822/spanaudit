@@ -43,10 +43,11 @@ export function target(input: string, provider: Provider) {
   }
   if (url.username || url.password || url.search || url.hash)
     throw Error('接口地址不能包含凭据、查询参数或片段')
-  const local = ['localhost', '127.0.0.1'].includes(url.hostname)
+  const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
   if (url.protocol !== 'https:' && !(local && url.protocol === 'http:')) throw Error('非本机接口须使用 HTTPS')
   if (!local && provider !== 'compatible') throw Error('如需使用非本机服务，请切换至兼容 API')
   const path = url.pathname.replace(/\/+$/, '')
+  if (path) url.pathname = path
   if (!path) url.pathname = provider === 'ollama' ? '/api/chat' : '/v1/chat/completions'
   else if (path.endsWith('/v1')) url.pathname = path + '/chat/completions'
   else if (path.endsWith('/api') && provider === 'ollama') url.pathname = path + '/chat'
@@ -124,24 +125,35 @@ export async function requestRisk(
   timeout = 90000,
 ): Promise<Risk> {
   const { url, native } = validate(config)
+  const messages = [
+    { role: 'system', content: instruction },
+    { role: 'user', content: JSON.stringify(payload(sample, pair)) },
+  ]
+  const body = {
+    model: config.model.trim(),
+    stream: false,
+    messages,
+    ...(native ? { format: 'json', options: { temperature: 0 } } : { temperature: 0 }),
+  }
+  const content = await postChat({ url, native }, config.apiKey, body, signal, timeout)
+  return parseRisk(content)
+}
+
+export async function postChat(
+  { url, native }: { url: string; native: boolean },
+  apiKey: string,
+  body: object,
+  signal: AbortSignal,
+  timeout: number,
+) {
   signal.throwIfAborted()
   const controller = new AbortController()
   const abort = () => controller.abort()
   signal.addEventListener('abort', abort, { once: true })
   const timer = setTimeout(abort, timeout)
   try {
-    const messages = [
-      { role: 'system', content: instruction },
-      { role: 'user', content: JSON.stringify(payload(sample, pair)) },
-    ]
-    const body = {
-      model: config.model.trim(),
-      stream: false,
-      messages,
-      ...(native ? { format: 'json', options: { temperature: 0 } } : { temperature: 0 }),
-    }
     const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-    if (config.apiKey.trim()) headers.Authorization = 'Bearer ' + config.apiKey.trim()
+    if (apiKey.trim()) headers.Authorization = 'Bearer ' + apiKey.trim()
     const res = await fetch(url, {
       method: 'POST',
       body: JSON.stringify(body),
@@ -153,8 +165,11 @@ export async function requestRisk(
       referrerPolicy: 'no-referrer',
     })
     if (!res.ok) throw Error('模型接口返回 HTTP ' + res.status)
-    const result = await res.json()
-    return parseRisk(native ? result?.message?.content : result?.choices?.[0]?.message?.content)
+    if (Number(res.headers.get('content-length')) > 256 * 1024) throw Error('模型响应过大')
+    const content = await res.text()
+    if (content.length > 256 * 1024) throw Error('模型响应过大')
+    const result = JSON.parse(content)
+    return native ? result?.message?.content : result?.choices?.[0]?.message?.content
   } catch (e) {
     if (signal.aborted) throw Error('预审已停止')
     if (controller.signal.aborted) throw Error('模型响应超时')

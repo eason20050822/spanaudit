@@ -44,6 +44,15 @@ export interface GroupStats {
   edge: [number, string?]
 }
 export type Action = {
+  diagnosticPreview: [
+    { project: string; id: string },
+    { ticket: number; cases: import('./core/diagnosticContext').DiagnosticCase[] },
+  ]
+  diagnose: [
+    { ticket: number; index: number; config: import('./core/diagnosis').LocalModel },
+    import('./core/diagnosis').Suggestion,
+  ]
+  cancelDiagnosis: [{ discard: boolean }, boolean]
   batchOpen: [import('./core/batchImport').ImportPlan, Info]
   batchChange: [{ project: string; action: BatchAction }, { snapshot: BatchSnapshot; persistent: boolean }]
   groupStats: [{ project: string; baseline: boolean }, GroupStats[]]

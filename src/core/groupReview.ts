@@ -3,25 +3,29 @@ import { decide } from './verdict'
 import { indexGroup, uniq, type Group, type GroupSource } from './groups'
 import { clusterMetrics, type ClusterMetrics } from './clusterMetrics'
 import { resolveGroup, type History } from './groupEdit'
+export function aliasTest(g: Group) {
+  const clean = (s: string) =>
+    s
+      .normalize('NFKC')
+      .toLowerCase()
+      .replace(/[\s\p{P}]/gu, '')
+  const names = g.clusters.map((c) => uniq([c.name, ...c.aliases].map(clean)).filter(Boolean))
+  const similar = (a: string, b: string) =>
+    a === b ||
+    (Math.min(a.length, b.length) >= 3 &&
+      Math.min(a.length, b.length) / Math.max(a.length, b.length) >= 0.6 &&
+      (a.includes(b) || b.includes(a)))
+  return (i: number, j: number) => names[i].some((a) => names[j].some((b) => similar(a, b)))
+}
 export function warnings(g: Group, metrics?: ClusterMetrics) {
   const over = new Set(metrics?.over),
     under = new Set(metrics?.fragmented)
   if (!metrics || metrics.onlyB) {
-    const clean = (s: string) =>
-      s
-        .normalize('NFKC')
-        .toLowerCase()
-        .replace(/[\s\p{P}]/gu, '')
-    const names = g.clusters.map((c) => uniq([c.name, ...c.aliases].map(clean)).filter(Boolean))
-    const similar = (a: string, b: string) =>
-      a === b ||
-      (Math.min(a.length, b.length) >= 3 &&
-        Math.min(a.length, b.length) / Math.max(a.length, b.length) >= 0.6 &&
-        (a.includes(b) || b.includes(a)))
+    const match = aliasTest(g)
     const mentions = new Map(g.mentions.map((m) => [m.id, m]))
     for (const [i, c] of g.clusters.entries()) {
       for (let j = 0; j < i; j++)
-        if (names[i].some((a) => names[j].some((b) => similar(a, b)))) {
+        if (match(i, j)) {
           under.add(c.id)
           under.add(g.clusters[j].id)
         }

@@ -279,3 +279,18 @@ it('零共享提及、空标签和未绑定实体只报告覆盖，不填充一�
   t.edges[0].head = 'empty'
   expect(agreementPlan(asDual(base, input)).whole).toBe(true)
 })
+
+it('合并溯因同样按原簇归档，已有操作原因不被未填写的原因擦除', () => {
+  const r = reviewer({
+    annotation: {
+      edits: [
+        { kind: 'merge', ids: ['left', 'right'], reason: 'UNKNOWN' },
+        { kind: 'merge', ids: ['left', 'other'] },
+      ],
+    },
+  })
+  expect([...r.labels]).toEqual([
+    ['cluster:left', 'UNKNOWN'],
+    ['cluster:right', 'UNKNOWN'],
+  ])
+})

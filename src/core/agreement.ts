@@ -1,4 +1,4 @@
-import { record, str, recordsOf, type Raw } from './groups'
+import { record, str, recordsOf, strings, type Raw } from './groups'
 import type { ClusterMetrics } from './clusterMetrics'
 
 export type Reviewer = { note: string; status: string; labels: Map<string, string> }
@@ -47,6 +47,8 @@ export function reviewer(raw: Raw, metadata?: Raw): Reviewer {
   for (const edit of recordsOf(data.edits)) {
     if (edit.kind === 'split' && str(edit.source) && str(edit.reason)) {
       labels.set('cluster:' + str(edit.source), str(edit.reason))
+    } else if (edit.kind === 'merge' && str(edit.reason)) {
+      for (const source of strings(edit.ids)) labels.set('cluster:' + source, str(edit.reason))
     }
   }
   return { note: str(data.note ?? raw.review_note), status: str(data.status ?? raw.review_status), labels }

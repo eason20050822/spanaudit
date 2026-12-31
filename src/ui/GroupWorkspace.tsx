@@ -19,6 +19,8 @@ import {
   Redo2,
   Undo2,
 } from 'lucide-react'
+import { DiagnosisDialog } from './DiagnosisDialog'
+import type { LocalModel, Prefill } from '../core/diagnosis'
 import { Adjudication } from './Adjudication'
 import { AgreementDashboard } from './AgreementDashboard'
 import { BatchQueue, MarkDialog } from './BatchQueue'
@@ -40,14 +42,28 @@ type Props = {
   metrics: boolean
   review: () => void
   exportOpen: boolean
+  diagnosisOpen: boolean
+  local: LocalModel
+  setLocal: (value: LocalModel) => void
   close: () => void
   modal: boolean
 }
-export function GroupWorkspace({ info, metrics, review, exportOpen, close, modal }: Props) {
+export function GroupWorkspace({
+  info,
+  metrics,
+  review,
+  exportOpen,
+  close,
+  modal,
+  diagnosisOpen,
+  local,
+  setLocal,
+}: Props) {
   const ids = info.groups!
   const dual = !!info.batch?.agreement
   const [judging, setJudging] = useState(dual)
   const [inspect, setInspect] = useState<Inspect>()
+  const [draft, setDraft] = useState<Prefill>()
   const [graph, setGraph] = useState(false)
   const [version, setVersion] = useState<VersionKey>('current')
   const [panel, setPanel] = useState<'note' | 'help' | ''>('')
@@ -70,6 +86,7 @@ export function GroupWorkspace({ info, metrics, review, exportOpen, close, modal
     busy: loading,
   } = useGroupQueue(info, (result, command, target) => {
     setInspect(undefined)
+    setDraft(undefined)
     if (target) jump(target, !!result.history.past.length)
     else if (!command) {
       setVersion('current')
@@ -94,6 +111,7 @@ export function GroupWorkspace({ info, metrics, review, exportOpen, close, modal
   }, [])
   const shade = showQueue && compact
   function showChoices() {
+    setDraft(undefined)
     setJudging(true)
     setGraph(false)
     setVersion('current')
@@ -108,6 +126,7 @@ export function GroupWorkspace({ info, metrics, review, exportOpen, close, modal
     review()
   }
   function showGraph() {
+    setDraft(undefined)
     setGraph(true)
     setInspect(undefined)
     review()
@@ -314,6 +333,14 @@ export function GroupWorkspace({ info, metrics, review, exportOpen, close, modal
           </>
         )}
         <div className="batch-content">
+          {draft && index >= 0 && !metrics && !graph && !judging && (
+            <div className="g-row draft-warning" role="status">
+              <span>
+                建议预填 · {causes[draft.reason]}　请核对后手动提交{draft.kind === 'split' ? '拆分' : '合并'}
+              </span>
+              <button onClick={() => setDraft(undefined)}>清除预填</button>
+            </div>
+          )}
           {index < 0 && !metrics ? (
             <div className="batch-clear">
               <p>当前筛选没有匹配的组</p>
@@ -353,20 +380,19 @@ export function GroupWorkspace({ info, metrics, review, exportOpen, close, modal
             />
           ) : (
             <ClusterBoard
-              key={JSON.stringify([g.id, version, history?.past.length])}
+              key={JSON.stringify([g.id, version, history?.past.length, draft])}
+              draft={draft}
               data={data}
               version={version}
               initial={inspect}
               setVersion={(v) => {
                 setVersion(v)
+                setDraft(undefined)
                 setInspect(undefined)
               }}
               busy={busy}
               apply={(command) => void load(g.id, command)}
-              showGraph={() => {
-                setInspect(undefined)
-                setGraph(true)
-              }}
+              showGraph={showGraph}
             />
           )}
           {!metrics && row && index >= 0 && (
@@ -414,6 +440,22 @@ export function GroupWorkspace({ info, metrics, review, exportOpen, close, modal
           )}
         </div>
       </div>
+      {diagnosisOpen && (
+        <DiagnosisDialog
+          key={id}
+          project={info.project}
+          group={g}
+          config={local}
+          change={setLocal}
+          close={close}
+          fill={(value) => {
+            close()
+            if (index < 0) filter(startFilter)
+            showClusters()
+            setDraft(value)
+          }}
+        />
+      )}
       {panel === 'note' && row && (
         <MarkDialog
           id={id}
